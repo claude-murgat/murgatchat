@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { Linking, Platform } from "react-native";
-import Markdown from "react-native-markdown-display";
+import Markdown, { MarkdownIt } from "react-native-markdown-display";
 import { colors } from "../theme";
 
 // GFM-ish rendering for message bodies on mobile (markdown-it under the hood,
@@ -59,6 +59,20 @@ function codeBlock() {
   };
 }
 
+// Le parseur par défaut de la bibliothèque (markdown-it, `typographer` seul)
+// n'a pas `linkify` : une URL collée telle quelle restait du texte brut, non
+// cliquable, et il fallait passer par « Modifier » pour la copier. On l'active,
+// en gardant l'instance au niveau du module (la bibliothèque en recrée une à
+// chaque rendu sinon).
+const markdownit = MarkdownIt({ typographer: true, linkify: true });
+
+// Même périmètre que le web (remark-gfm) : http(s)://, www. et e-mails. Sans
+// préfixe, linkify-it prendrait « README.md » ou « app.py » pour des domaines
+// (.md, .py sont des TLD) : on écarte ces liens devinés.
+const linkifyMatch = markdownit.linkify.match.bind(markdownit.linkify);
+markdownit.linkify.match = (text) =>
+  (linkifyMatch(text) || []).filter((m) => m.schema || /^www\./i.test(m.raw));
+
 // Open links in the system browser instead of navigating in-app.
 function onLinkPress(url) {
   Linking.openURL(url).catch(() => {});
@@ -68,7 +82,7 @@ function onLinkPress(url) {
 function MessageMarkdown({ children }) {
   const styles = useMemo(buildStyles, []);
   return (
-    <Markdown style={styles} onLinkPress={onLinkPress}>
+    <Markdown style={styles} markdownit={markdownit} onLinkPress={onLinkPress}>
       {children || ""}
     </Markdown>
   );
