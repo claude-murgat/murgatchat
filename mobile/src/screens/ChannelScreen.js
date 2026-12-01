@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useLayoutEffect } from "react";
+import { useEffect, useRef, useState, useCallback, useLayoutEffect, useMemo } from "react";
 import {
   View,
   Text,
@@ -34,6 +34,13 @@ export default function ChannelScreen({ route, navigation }) {
   const [replyingTo, setReplyingTo] = useState(null);
   const listRef = useRef(null);
   const messageIndexRef = useRef({}); // id → index, for FlatList.scrollToIndex
+  // Liste inversée (fil de discussion classique en React Native) : l'offset 0
+  // est le bas, la conversation s'ouvre donc d'office sur les messages récents.
+  // Avant, elle se chargeait par le haut puis un `scrollToEnd` tentait de
+  // descendre avant que la FlatList (virtualisée, 10 messages rendus d'abord)
+  // ait mesuré son contenu : il s'arrêtait en haut ou au milieu. Les données
+  // vont donc du plus récent au plus ancien.
+  const newestFirst = useMemo(() => [...messages].reverse(), [messages]);
   const typingTimers = useRef({});
   const lastTypingSent = useRef(0);
 
@@ -41,11 +48,11 @@ export default function ChannelScreen({ route, navigation }) {
   // FlatList needs a numeric index, so we keep a fresh map alongside `messages`.
   useEffect(() => {
     const next = {};
-    messages.forEach((m, i) => {
+    newestFirst.forEach((m, i) => {
       next[m.id] = i;
     });
     messageIndexRef.current = next;
-  }, [messages]);
+  }, [newestFirst]);
 
   function jumpToMessage(id) {
     const idx = messageIndexRef.current[id];
@@ -200,10 +207,12 @@ export default function ChannelScreen({ route, navigation }) {
     };
   }, [socket, channelId, user?.id]);
 
+  // Un nouveau message (reçu ou envoyé) ramène en bas, comme avant ; pas une
+  // suppression ou une modification plus haut dans le fil.
+  const newestId = messages[messages.length - 1]?.id;
   useEffect(() => {
-    if (messages.length)
-      requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-  }, [messages.length]);
+    if (newestId) listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [newestId]);
 
   function send(payload) {
     if (!socket) return;
@@ -263,8 +272,6 @@ export default function ChannelScreen({ route, navigation }) {
     setScheduled((prev) => prev.filter((m) => m.id !== id));
   }
 
-  let lastDay = null;
-
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -273,14 +280,18 @@ export default function ChannelScreen({ route, navigation }) {
     >
       <FlatList
         ref={listRef}
-        data={messages}
+        inverted
+        data={newestFirst}
         keyExtractor={(m) => m.id}
         contentContainerStyle={{ paddingVertical: 8 }}
         renderItem={({ item, index }) => {
-          const prev = messages[index - 1];
+          // Le message précédent dans le temps est le suivant dans la liste. Le
+          // séparateur de jour se décide par rapport à lui, et non plus par une
+          // variable partagée entre les appels de renderItem, dont l'ordre ne
+          // suit pas celui du fil (cellules rendues par lots, ou seules).
+          const prev = newestFirst[index + 1];
           const day = dayLabel(item.createdAt);
-          const showDay = day !== lastDay;
-          lastDay = day;
+          const showDay = !prev || dayLabel(prev.createdAt) !== day;
           const grouped =
             prev &&
             !showDay &&
