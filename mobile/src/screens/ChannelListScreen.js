@@ -7,6 +7,7 @@ import {
   Modal,
   Image,
   BackHandler,
+  RefreshControl,
   StyleSheet,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
@@ -18,6 +19,7 @@ import HomeTabBar from "../components/HomeTabBar";
 import InviteModal from "../components/InviteModal";
 import ProfileModal from "../components/ProfileModal";
 import BugReportModal from "../components/BugReportModal";
+import { RowsSkeleton, ErrorState, EmptyState } from "../components/Feedback";
 import { homeLists } from "../conversations";
 import { colors } from "../theme";
 
@@ -37,15 +39,47 @@ const TABS = [
 
 const EMPTY = {
   recent: {
+    icon: "time-outline",
     title: "Aucune conversation récente",
     hint: "Vos salons et vos messages directs sont dans les onglets ci-dessous.",
   },
-  salons: { title: "Aucun salon", hint: "Créez un salon, ou rejoignez un salon public." },
-  dms: { title: "Aucun message direct", hint: "Écrivez à un collègue avec « Nouveau message »." },
+  salons: {
+    icon: "people-outline",
+    title: "Aucun salon",
+    hint: "Créez un salon, ou rejoignez un salon public.",
+  },
+  dms: {
+    icon: "chatbubbles-outline",
+    title: "Aucun message direct",
+    hint: "Écrivez à un collègue avec « Nouveau message ».",
+  },
 };
 
 export default function ChannelListScreen({ navigation }) {
-  const { user, setUser, channels, onlineUserIds, typingByChannel, markRead, logout } = useChat();
+  const {
+    user,
+    setUser,
+    channels,
+    channelsStatus,
+    reloadChannels,
+    onlineUserIds,
+    typingByChannel,
+    markRead,
+    logout,
+  } = useChat();
+  // Tirer la liste vers le bas la recharge.
+  const [pulling, setPulling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const onPull = useCallback(async () => {
+    setPulling(true);
+    await reloadChannels();
+    setPulling(false);
+  }, [reloadChannels]);
+  const onRetry = useCallback(async () => {
+    setRetrying(true);
+    await reloadChannels();
+    setRetrying(false);
+  }, [reloadChannels]);
   const [tab, setTab] = useState("recent");
   const [menu, setMenu] = useState(false);
   const [invite, setInvite] = useState(false);
@@ -173,25 +207,50 @@ export default function ChannelListScreen({ navigation }) {
         </View>
       </View>
 
-      <SectionList
-        key={tab}
-        style={styles.list}
-        sections={sections}
-        keyExtractor={(c) => c.id}
-        renderItem={renderItem}
-        renderSectionHeader={({ section }) =>
-          section.title ? <Text style={styles.sectionTitle}>{section.title}</Text> : null
-        }
-        stickySectionHeadersEnabled={false}
-        ListHeaderComponent={actions}
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>{EMPTY[tab].title}</Text>
-            <Text style={styles.emptyHint}>{EMPTY[tab].hint}</Text>
-          </View>
-        }
-        contentContainerStyle={{ paddingBottom: 12 }}
-      />
+      {channelsStatus === "loading" ? (
+        <View style={styles.list}>
+          <RowsSkeleton />
+        </View>
+      ) : channelsStatus === "error" ? (
+        <View style={styles.list}>
+          <ErrorState
+            title="Conversations indisponibles"
+            message="La liste n'a pas pu être chargée. Vérifiez votre connexion, puis réessayez."
+            onRetry={onRetry}
+            busy={retrying}
+          />
+        </View>
+      ) : (
+        <SectionList
+          key={tab}
+          style={styles.list}
+          sections={sections}
+          keyExtractor={(c) => c.id}
+          renderItem={renderItem}
+          renderSectionHeader={({ section }) =>
+            section.title ? <Text style={styles.sectionTitle}>{section.title}</Text> : null
+          }
+          stickySectionHeadersEnabled={false}
+          ListHeaderComponent={actions}
+          ListEmptyComponent={
+            <EmptyState
+              icon={EMPTY[tab].icon}
+              title={EMPTY[tab].title}
+              hint={EMPTY[tab].hint}
+              style={styles.emptyState}
+            />
+          }
+          contentContainerStyle={{ paddingBottom: 12 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={pulling}
+              onRefresh={onPull}
+              colors={[colors.aubergine]}
+              tintColor={colors.aubergine}
+            />
+          }
+        />
+      )}
 
       <HomeTabBar
         tabs={TABS.map((t) => ({ ...t, badge: lists.counts[t.key] }))}
@@ -342,9 +401,7 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     paddingBottom: 6,
   },
-  empty: { paddingHorizontal: 32, paddingVertical: 48, alignItems: "center", gap: 6 },
-  emptyTitle: { color: colors.text, fontSize: 16, fontWeight: "700", textAlign: "center" },
-  emptyHint: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
+  emptyState: { flex: 0, paddingHorizontal: 32, paddingVertical: 48 },
   menuBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.2)" },
   menu: { position: "absolute", top: 6, right: 8, backgroundColor: colors.white, borderRadius: 10, paddingVertical: 4, minWidth: 200, elevation: 6, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   menuItem: { paddingVertical: 12, paddingHorizontal: 16 },

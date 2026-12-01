@@ -8,6 +8,7 @@ import {
 } from "react";
 import { api, getToken, setToken, loadApiBaseUrl } from "./api";
 import { getSocket, closeSocket } from "./socket";
+import { clearMessageCache } from "./messageCache";
 import { registerForPush } from "./push";
 import { setLogContext, logEvent } from "./logbuffer";
 
@@ -30,6 +31,15 @@ export function ChatProvider({ children }) {
   const [onlineUserIds, setOnlineUserIds] = useState(() => new Set());
   const [typingByChannel, setTypingByChannel] = useState({});
   const [toast, setToast] = useState(null);
+  // Liste des conversations : « loading » tant qu'aucune réponse n'est arrivée
+  // (l'accueil montre alors un squelette, pas « Aucune conversation »), « error »
+  // si ce premier chargement a échoué (« Réessayer »).
+  const [channelsStatus, setChannelsStatus] = useState("loading");
+  // Liaison temps réel : « connecting » pendant une coupure (bandeau en bas de
+  // l'écran). `syncTick` augmente à chaque reconnexion : les écrans ouverts
+  // rechargent alors ce qu'ils ont pu manquer pendant la coupure.
+  const [connection, setConnection] = useState("connecting");
+  const [syncTick, setSyncTick] = useState(0);
 
   const activeChannelIdRef = useRef(null);
   const typingTimers = useRef({});
@@ -90,6 +100,22 @@ export function ChatProvider({ children }) {
     runBootstrap();
   }, [runBootstrap]);
 
+  // (Re)charge la liste des conversations. Un échec ne vide pas une liste déjà
+  // affichée : il ne passe en « error » que s'il n'y a encore rien à montrer.
+  const channelsLoaded = useRef(false);
+  const reloadChannels = useCallback(async () => {
+    try {
+      const res = await api.listChannels();
+      setChannels(res.channels);
+      channelsLoaded.current = true;
+      setChannelsStatus("ready");
+      return true;
+    } catch {
+      if (!channelsLoaded.current) setChannelsStatus("error");
+      return false;
+    }
+  }, []);
+
   // Socket + channel list once authenticated.
   useEffect(() => {
     if (!user) return;
@@ -100,9 +126,17 @@ export function ChatProvider({ children }) {
       s = getSocket(token);
       if (cancelled) return;
       setSocket(s);
-      api.listChannels().then((res) => {
-        if (!cancelled) setChannels(res.channels);
-      });
+      setConnection(s.connected ? "connected" : "connecting");
+      reloadChannels();
+
+      const onConnect = () => setConnection("connected");
+      const onDisconnect = () => setConnection("connecting");
+      // Reconnecté après une coupure : les messages envoyés entre-temps ne sont
+      // pas rejoués par le serveur, on recharge.
+      const onReconnect = () => {
+        reloadChannels();
+        setSyncTick((t) => t + 1);
+      };
 
       const onNew = (msg) => {
         setChannels((prev) =>
@@ -210,6 +244,10 @@ export function ChatProvider({ children }) {
           prev.map((c) => (c.id === channelId ? { ...c, hiddenAt } : c))
         );
 
+      s.on("connect", onConnect);
+      s.on("disconnect", onDisconnect);
+      s.on("connect_error", onDisconnect);
+      s.io.on("reconnect", onReconnect);
       s.on("message:new", onNew);
       s.on("channel:created", onCreated);
       s.on("channel:removed", onRemoved);
@@ -224,6 +262,10 @@ export function ChatProvider({ children }) {
       s.on("channel:hidden", onHidden);
 
       s._detach = () => {
+        s.off("connect", onConnect);
+        s.off("disconnect", onDisconnect);
+        s.off("connect_error", onDisconnect);
+        s.io.off("reconnect", onReconnect);
         s.off("message:new", onNew);
         s.off("channel:created", onCreated);
         s.off("channel:removed", onRemoved);
@@ -243,7 +285,7 @@ export function ChatProvider({ children }) {
       cancelled = true;
       if (s?._detach) s._detach();
     };
-  }, [user]);
+  }, [user, reloadChannels]);
 
   const markRead = useCallback(
     (channelId) => {
@@ -280,9 +322,13 @@ export function ChatProvider({ children }) {
   const logout = useCallback(async () => {
     await setToken(null);
     closeSocket();
+    clearMessageCache();
     setUser(null);
     setSocket(null);
     setChannels([]);
+    channelsLoaded.current = false;
+    setChannelsStatus("loading");
+    setConnection("connecting");
     setOnlineUserIds(new Set());
     setTypingByChannel({});
   }, []);
@@ -294,6 +340,10 @@ export function ChatProvider({ children }) {
     bootstrapError,
     retryConnection: runBootstrap,
     channels,
+    channelsStatus,
+    reloadChannels,
+    connection,
+    syncTick,
     socket,
     onlineUserIds,
     typingByChannel,

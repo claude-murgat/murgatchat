@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { View, Text, TextInput, ScrollView, Pressable, StyleSheet } from "react-native";
+import { View, Text, TextInput, ScrollView, Pressable, ActivityIndicator, StyleSheet } from "react-native";
 import { api } from "../api";
 import { useChat } from "../ChatContext";
 import Avatar from "../components/Avatar";
+import { LoadingState, ErrorState, FadeIn } from "../components/Feedback";
+import { useRemote } from "../useRemote";
+import { shortToast } from "../notify";
 import { colors } from "../theme";
 
 export default function AddMembersScreen({ route, navigation }) {
   const { channelId } = route.params;
   const { user, channels, upsertChannel } = useChat();
   const channel = channels.find((c) => c.id === channelId);
-  const [users, setUsers] = useState([]);
   const [selected, setSelected] = useState(new Set());
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -20,16 +22,8 @@ export default function AddMembersScreen({ route, navigation }) {
     navigation.setOptions({ title: "Ajouter des membres" });
   }, [navigation]);
 
-  useEffect(() => {
-    let cancelled = false;
-    api.listUsers(q).then((res) => {
-      if (!cancelled)
-        setUsers(res.users.filter((u) => u.id !== user?.id && !memberIds.has(u.id)));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [q, channel]);
+  const list = useRemote(() => api.listUsers(q).then((res) => res.users), [q]);
+  const users = (list.data || []).filter((u) => u.id !== user?.id && !memberIds.has(u.id));
 
   function toggle(id) {
     setSelected((prev) => {
@@ -48,27 +42,40 @@ export default function AddMembersScreen({ route, navigation }) {
       navigation.goBack();
     } catch {
       setBusy(false);
+      shortToast("Ajout impossible, réessayez");
     }
   }
 
   return (
     <View style={styles.container}>
       <TextInput style={styles.search} placeholder="Rechercher quelqu'un…" value={q} onChangeText={setQ} autoCapitalize="none" />
-      <ScrollView style={{ flex: 1 }}>
-        {users.map((u) => (
-          <Pressable key={u.id} style={styles.row} onPress={() => toggle(u.id)}>
-            <Check on={selected.has(u.id)} />
-            <Avatar user={u} size={32} />
-            <View style={{ marginLeft: 10 }}>
-              <Text style={styles.name}>{u.displayName}</Text>
-              <Text style={styles.username}>@{u.username}</Text>
-            </View>
-          </Pressable>
-        ))}
-        {users.length === 0 && <Text style={styles.empty}>Aucun utilisateur à ajouter.</Text>}
-      </ScrollView>
+      {list.status === "loading" ? (
+        <LoadingState label="Chargement des personnes…" />
+      ) : list.status === "error" ? (
+        <ErrorState title="Liste indisponible" onRetry={list.retry} />
+      ) : (
+        <FadeIn style={{ flex: 1 }} offset={0}>
+          <ScrollView style={{ flex: 1 }}>
+            {users.map((u) => (
+              <Pressable key={u.id} style={styles.row} onPress={() => toggle(u.id)}>
+                <Check on={selected.has(u.id)} />
+                <Avatar user={u} size={32} />
+                <View style={{ marginLeft: 10 }}>
+                  <Text style={styles.name}>{u.displayName}</Text>
+                  <Text style={styles.username}>@{u.username}</Text>
+                </View>
+              </Pressable>
+            ))}
+            {users.length === 0 && <Text style={styles.empty}>Aucun utilisateur à ajouter.</Text>}
+          </ScrollView>
+        </FadeIn>
+      )}
       <Pressable style={[styles.cta, selected.size === 0 && styles.ctaOff]} disabled={busy || selected.size === 0} onPress={submit}>
-        <Text style={styles.ctaText}>Ajouter{selected.size > 0 ? ` (${selected.size})` : ""}</Text>
+        {busy ? (
+          <ActivityIndicator color={colors.white} />
+        ) : (
+          <Text style={styles.ctaText}>Ajouter{selected.size > 0 ? ` (${selected.size})` : ""}</Text>
+        )}
       </Pressable>
     </View>
   );

@@ -6,19 +6,20 @@ import {
   TextInput,
   Modal,
   StyleSheet,
-  Platform,
-  ToastAndroid,
 } from "react-native";
 import { Image } from "expo-image";
 import * as Clipboard from "expo-clipboard";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import Avatar from "./Avatar";
 import MessageMarkdown from "./MessageMarkdown";
 import EmojiPicker from "./EmojiPicker";
 import AttachmentModal from "./AttachmentModal";
 import PollCard from "./PollCard";
+import { FadeIn } from "./Feedback";
 import { colors } from "../theme";
 import { formatTime, reactionLabel, fmtBytes } from "../format";
 import { attachmentUrl } from "../api";
+import { shortToast } from "../notify";
 
 function Attachments({ attachments }) {
   // Tapping an attachment opens an in-app preview/download modal instead of
@@ -88,8 +89,13 @@ export default function MessageItem({
   // sondage à jour renvoyé par une action ({ messageId, channelId, poll }).
   canModeratePolls,
   onPollUpdate,
+  // Message local (pas encore confirmé par le serveur) : « Réessayer » et
+  // « Supprimer » quand l'envoi a échoué.
+  onRetrySend,
+  onDiscardSend,
 }) {
   const isOwn = message.author?.id === currentUser?.id;
+  const local = message.local; // undefined | "pending" | "failed"
   const [menu, setMenu] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -98,6 +104,9 @@ export default function MessageItem({
   const [whoReacted, setWhoReacted] = useState(null);
 
   function openMenu() {
+    // Pas de menu sur un message que le serveur n'a pas encore : rien à
+    // modifier, supprimer ni citer.
+    if (local) return;
     setConfirmDel(false);
     setMenu(true);
   }
@@ -108,9 +117,9 @@ export default function MessageItem({
     setMenu(false);
     try {
       await Clipboard.setStringAsync(message.body);
-      if (Platform.OS === "android") ToastAndroid.show("Texte copié", ToastAndroid.SHORT);
+      shortToast("Texte copié");
     } catch {
-      if (Platform.OS === "android") ToastAndroid.show("Copie impossible", ToastAndroid.SHORT);
+      shortToast("Copie impossible");
     }
   }
 
@@ -161,13 +170,37 @@ export default function MessageItem({
         />
       ) : (
         !!message.body && (
-          <View>
+          <View style={local === "pending" && styles.pendingBody}>
             <MessageMarkdown>{message.body}</MessageMarkdown>
             {message.editedAt && <Text style={styles.edited}>(modifié)</Text>}
           </View>
         )
       )}
       <Attachments attachments={message.attachments} />
+      {local && message.pendingAttachments > 0 && (
+        <View style={[styles.fileChip, styles.pendingChip]}>
+          <Ionicons name="attach" size={15} color={colors.textMuted} />
+          <Text style={styles.fileName}>Pièce jointe</Text>
+        </View>
+      )}
+      {local === "pending" && (
+        <View style={styles.localRow}>
+          <Ionicons name="time-outline" size={13} color={colors.textMuted} />
+          <Text style={styles.localText}>Envoi…</Text>
+        </View>
+      )}
+      {local === "failed" && (
+        <View style={styles.localRow}>
+          <Ionicons name="alert-circle" size={14} color={colors.red} />
+          <Text style={[styles.localText, styles.failedText]}>Non envoyé</Text>
+          <Pressable onPress={() => onRetrySend?.(message)} hitSlop={8} accessibilityRole="button">
+            <Text style={styles.localAction}>Réessayer</Text>
+          </Pressable>
+          <Pressable onPress={() => onDiscardSend?.(message)} hitSlop={8} accessibilityRole="button">
+            <Text style={[styles.localAction, styles.localDiscard]}>Supprimer</Text>
+          </Pressable>
+        </View>
+      )}
 
       {message.reactions?.length > 0 && (
         <View style={styles.chips}>
@@ -199,7 +232,14 @@ export default function MessageItem({
     <Pressable
       onLongPress={openMenu}
       delayLongPress={250}
-      style={[styles.row, grouped && styles.rowGrouped]}
+      // Léger surlignage pendant l'appui long, retardé pour ne pas clignoter
+      // au début d'un défilement.
+      unstable_pressDelay={120}
+      style={({ pressed }) => [
+        styles.row,
+        grouped && styles.rowGrouped,
+        pressed && !local && styles.rowPressed,
+      ]}
     >
       {grouped ? (
         <View style={styles.gutter} />
@@ -210,7 +250,7 @@ export default function MessageItem({
       )}
       {Body}
 
-      {!editing && (
+      {!editing && !local && (
         <Pressable style={styles.kebab} onPress={openMenu} hitSlop={8}>
           <Text style={styles.kebabText}>⋯</Text>
         </Pressable>
@@ -219,61 +259,63 @@ export default function MessageItem({
       {/* Action menu */}
       <Modal visible={menu} transparent animationType="fade" onRequestClose={() => setMenu(false)}>
         <Pressable style={styles.backdrop} onPress={() => setMenu(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            {!confirmDel ? (
-              <>
-                <MenuItem
-                  label="😀  Réagir"
-                  onPress={() => {
-                    setMenu(false);
-                    setPicker(true);
-                  }}
-                />
-                {onReply && (
+          <FadeIn offset={60} duration={240}>
+            <Pressable style={styles.sheet} onPress={() => {}}>
+              {!confirmDel ? (
+                <>
                   <MenuItem
-                    label="↩  Répondre"
+                    label="😀  Réagir"
                     onPress={() => {
                       setMenu(false);
-                      onReply(message);
+                      setPicker(true);
                     }}
                   />
-                )}
-                {!!message.body && <MenuItem label="📋  Copier le texte" onPress={copyText} />}
-                {/* Un sondage ne se modifie pas (poll_not_editable) : les votes portent sur lui. */}
-                {isOwn && !message.poll && (
-                  <MenuItem
-                    label="✏️  Modifier"
-                    onPress={() => {
-                      setMenu(false);
-                      setDraft(message.body || "");
-                      setEditing(true);
-                    }}
-                  />
-                )}
-                {isOwn && (
-                  <MenuItem label="🗑️  Supprimer" danger onPress={() => setConfirmDel(true)} />
-                )}
-              </>
-            ) : (
-              <View style={{ padding: 8 }}>
-                <Text style={styles.confirmText}>Supprimer ce message ?</Text>
-                <View style={styles.confirmBtns}>
-                  <Pressable
-                    style={styles.delBtn}
-                    onPress={() => {
-                      setMenu(false);
-                      onDelete(message);
-                    }}
-                  >
-                    <Text style={styles.delBtnText}>Supprimer</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setConfirmDel(false)}>
-                    <Text style={styles.cancelText}>Annuler</Text>
-                  </Pressable>
+                  {onReply && (
+                    <MenuItem
+                      label="↩  Répondre"
+                      onPress={() => {
+                        setMenu(false);
+                        onReply(message);
+                      }}
+                    />
+                  )}
+                  {!!message.body && <MenuItem label="📋  Copier le texte" onPress={copyText} />}
+                  {/* Un sondage ne se modifie pas (poll_not_editable) : les votes portent sur lui. */}
+                  {isOwn && !message.poll && (
+                    <MenuItem
+                      label="✏️  Modifier"
+                      onPress={() => {
+                        setMenu(false);
+                        setDraft(message.body || "");
+                        setEditing(true);
+                      }}
+                    />
+                  )}
+                  {isOwn && (
+                    <MenuItem label="🗑️  Supprimer" danger onPress={() => setConfirmDel(true)} />
+                  )}
+                </>
+              ) : (
+                <View style={{ padding: 8 }}>
+                  <Text style={styles.confirmText}>Supprimer ce message ?</Text>
+                  <View style={styles.confirmBtns}>
+                    <Pressable
+                      style={styles.delBtn}
+                      onPress={() => {
+                        setMenu(false);
+                        onDelete(message);
+                      }}
+                    >
+                      <Text style={styles.delBtnText}>Supprimer</Text>
+                    </Pressable>
+                    <Pressable onPress={() => setConfirmDel(false)}>
+                      <Text style={styles.cancelText}>Annuler</Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </View>
-            )}
-          </Pressable>
+              )}
+            </Pressable>
+          </FadeIn>
         </Pressable>
       </Modal>
 
@@ -297,6 +339,7 @@ function MenuItem({ label, onPress, danger }) {
 const styles = StyleSheet.create({
   row: { flexDirection: "row", paddingHorizontal: 12, paddingVertical: 6 },
   rowGrouped: { paddingVertical: 1 },
+  rowPressed: { backgroundColor: colors.aubergineTint },
   kebab: { position: "absolute", right: 8, top: 4, paddingHorizontal: 6, paddingVertical: 2 },
   kebabText: { color: colors.textMuted, fontSize: 18, fontWeight: "700" },
   gutter: { width: 46 },
@@ -305,6 +348,13 @@ const styles = StyleSheet.create({
   time: { color: colors.textMuted, fontSize: 11 },
   body: { color: colors.text, marginTop: 1, lineHeight: 20 },
   edited: { color: colors.textMuted, fontSize: 11 },
+  pendingBody: { opacity: 0.6 },
+  pendingChip: { marginTop: 4, alignSelf: "flex-start", opacity: 0.7 },
+  localRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
+  localText: { color: colors.textMuted, fontSize: 11.5 },
+  failedText: { color: colors.red, fontWeight: "600" },
+  localAction: { color: colors.aubergine, fontSize: 12, fontWeight: "700", marginLeft: 8 },
+  localDiscard: { color: colors.textMuted },
   attachments: { marginTop: 4, flexDirection: "row", flexWrap: "wrap", gap: 8 },
   image: { width: 180, height: 140, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
   fileChip: {

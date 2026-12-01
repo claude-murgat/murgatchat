@@ -54,10 +54,12 @@ export async function setApiBaseUrl(url) {
 // off) leaves fetch() pending until the OS TCP timeout, which can be minutes and
 // is what froze the cold-start splash (issue #42).
 const REQUEST_TIMEOUT_MS = 10000;
+const LIST_TIMEOUT_MS = 25000;
 
 // fetch() with a hard timeout. We use AbortController (universally available in
 // RN) rather than AbortSignal.timeout() which isn't on every Hermes runtime.
 async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  if (!timeoutMs) timeoutMs = REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -117,7 +119,7 @@ export function errorMessage(error, fallback) {
   return fallback;
 }
 
-async function request(path, { method = "GET", body, auth = true } = {}) {
+async function request(path, { method = "GET", body, auth = true, timeoutMs } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (auth) {
     const token = await getToken();
@@ -125,11 +127,15 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
   }
   let res;
   try {
-    res = await fetchWithTimeout(`${getApiBaseUrl()}${path}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    res = await fetchWithTimeout(
+      `${getApiBaseUrl()}${path}`,
+      {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      },
+      timeoutMs
+    );
   } catch (e) {
     // No HTTP response: timeout (abort) or transport failure. Flag it so callers
     // can distinguish "server unreachable" from an auth rejection and avoid
@@ -218,7 +224,9 @@ export const api = {
   setDndSchedule: (enabled, start, end) =>
     request("/auth/dnd-schedule", { method: "POST", body: { enabled, start, end } }),
   listUsers: (q) => request(`/users${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-  listChannels: () => request("/channels"),
+  // Listes plus lourdes (jusqu'à 200 messages) : plus de marge que les 10 s par
+  // défaut sur un réseau lent, l'écran montrant un chargement pendant ce temps.
+  listChannels: () => request("/channels", { timeoutMs: LIST_TIMEOUT_MS }),
   createChannel: (body) => request("/channels", { method: "POST", body }),
   publicChannels: (q) =>
     request(`/channels/public${q ? `?q=${encodeURIComponent(q)}` : ""}`),
@@ -229,7 +237,8 @@ export const api = {
   removeMember: (id, userId) =>
     request(`/channels/${id}/members/${userId}`, { method: "DELETE" }),
   openDm: (userIds) => request("/channels/dm", { method: "POST", body: { userIds } }),
-  messages: (channelId) => request(`/channels/${channelId}/messages`),
+  messages: (channelId) =>
+    request(`/channels/${channelId}/messages`, { timeoutMs: LIST_TIMEOUT_MS }),
   react: (id, emoji) =>
     request(`/channels/messages/${id}/reactions`, { method: "POST", body: { emoji } }),
   editMessage: (id, body) =>
