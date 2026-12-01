@@ -50,7 +50,8 @@ export default function Composer({
       if (!m || m <= 0) return;
       payload.scheduledAt = new Date(Date.now() + m * 60_000).toISOString();
     }
-    onSend(payload);
+    // `false` : envoi refusé tout de suite, le texte reste dans le champ.
+    if (onSend(payload) === false) return;
     setText("");
     setMinutes("");
     setShowSchedule(false);
