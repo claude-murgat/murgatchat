@@ -6,8 +6,11 @@ import {
   TextInput,
   Modal,
   StyleSheet,
+  Platform,
+  ToastAndroid,
 } from "react-native";
 import { Image } from "expo-image";
+import * as Clipboard from "expo-clipboard";
 import Avatar from "./Avatar";
 import MessageMarkdown from "./MessageMarkdown";
 import EmojiPicker from "./EmojiPicker";
@@ -97,6 +100,18 @@ export default function MessageItem({
   function openMenu() {
     setConfirmDel(false);
     setMenu(true);
+  }
+
+  // Comme « Copier » sur le web : seul moyen de copier le message d'un autre
+  // (« Modifier » ne s'offre que sur les siens).
+  async function copyText() {
+    setMenu(false);
+    try {
+      await Clipboard.setStringAsync(message.body);
+      if (Platform.OS === "android") ToastAndroid.show("Texte copié", ToastAndroid.SHORT);
+    } catch {
+      if (Platform.OS === "android") ToastAndroid.show("Copie impossible", ToastAndroid.SHORT);
+    }
   }
 
   async function saveEdit() {
@@ -223,6 +238,7 @@ export default function MessageItem({
                     }}
                   />
                 )}
+                {!!message.body && <MenuItem label="📋  Copier le texte" onPress={copyText} />}
                 {/* Un sondage ne se modifie pas (poll_not_editable) : les votes portent sur lui. */}
                 {isOwn && !message.poll && (
                   <MenuItem
