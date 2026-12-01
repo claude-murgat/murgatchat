@@ -1,6 +1,6 @@
 [package]
 name = "chat-desktop"
-version = "1.6.24"
+version = "1.6.25"
 description = "Client du chat d'entreprise"
 edition = "2021"
 
