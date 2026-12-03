@@ -7,6 +7,8 @@ import { test, expect } from "@playwright/test";
 //     avec ces personnes est proposé plutôt qu'un double ;
 //   - tout membre renomme et retire quelqu'un (qui en est prévenu) ; seuls les
 //     admins suppriment ;
+//   - l'onglet « Membres » montre d'un coup d'œil qui est dans le groupe et qui
+//     ne l'est pas, avec une recherche : on y ajoute et retire en un clic ;
 //   - admins du salon : son créateur l'est (pastille « Admin »), il en nomme
 //     d'autres ; eux seuls (avec les admins du chat) changent la visibilité et
 //     suppriment, et un simple membre ne retire pas un admin. Le nommé reçoit
@@ -95,8 +97,13 @@ const salonItem = (page, name) =>
 // La ligne d'une personne dans un sélecteur (case à cocher + nom).
 const personRow = (dialog, who) => dialog.locator("label").filter({ hasText: who.user.displayName });
 const systemLine = (page, text) => page.locator("[data-system-message]").filter({ hasText: text });
+// Les deux sections de l'onglet « Membres » des détails du salon : les membres
+// (« Dans le groupe (N) »), puis l'annuaire sans eux (« Ajouter au groupe »).
+const inGroup = (details) => details.getByRole("region", { name: /^Dans le groupe/ });
+const toAdd = (details) => details.getByRole("region", { name: "Ajouter au groupe" });
+const personIn = (section, who) => section.locator("div.rounded-md").filter({ hasText: who.user.displayName });
 // La ligne d'un membre dans l'onglet « Membres » des détails du salon.
-const memberRow = (details, who) => details.locator("div.rounded-md").filter({ hasText: who.user.displayName });
+const memberRow = (details, who) => personIn(inGroup(details), who);
 const adminPill = (row) => row.getByText("Admin", { exact: true });
 // « Retirer » exactement : « Retirer admin » contient aussi le mot.
 const removeButton = (row) => row.getByRole("button", { name: "Retirer", exact: true });
@@ -633,4 +640,89 @@ test("quitter un salon privé dont les autres membres sont désactivés : person
   await call(request, admin.token, "PATCH", `/auth/users/${bob.user.id}`, { status: "active" });
   const { channels } = await call(request, bob.token, "GET", "/channels");
   expect(channels.find((c) => c.id === channel.id)?.adminIds).toEqual([bob.user.id]);
+});
+
+test("l'onglet « Membres » montre qui est dans le groupe, et on y ajoute et retire en un clic", async ({
+  browser,
+  request,
+}) => {
+  const { admin, alice, bob, carol } = await setup(request);
+  const { channel } = await call(request, alice.token, "POST", "/channels", {
+    name: `membres-${tag()}`,
+    isPrivate: true,
+    memberIds: [bob.user.id],
+  });
+  const carolPage = await openAs(browser, carol);
+  const page = await openAs(browser, alice);
+  await openSalon(page, channel.name);
+
+  // « + Membres » ouvre les détails sur l'onglet des membres, curseur dans la
+  // recherche : plus de fenêtre d'ajout à part.
+  await page.getByRole("button", { name: "+ Membres" }).click();
+  const details = page.getByRole("dialog", { name: /^Détails de/ });
+  await expect(details.getByRole("tab", { name: "Membres (2)" })).toHaveAttribute("aria-selected", "true");
+  const search = details.getByRole("searchbox", { name: "Rechercher une personne" });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("dialog", { name: "Ajouter des personnes" })).toHaveCount(0);
+
+  // La vue : les membres d'un côté, les autres de l'autre, chacun une fois.
+  const members = inGroup(details);
+  const others = toAdd(details);
+  await expect(members.getByRole("heading")).toHaveText("Dans le groupe (2)");
+  await expect(personIn(members, alice)).toContainText("(vous)");
+  await expect(personIn(members, bob)).toBeVisible();
+  await expect(personIn(members, carol)).toHaveCount(0);
+  await expect(personIn(others, carol)).toBeVisible();
+  await expect(personIn(others, admin)).toBeVisible();
+  await expect(personIn(others, bob)).toHaveCount(0);
+  await expect(personIn(others, alice)).toHaveCount(0);
+  // Pas de « Retirer » face à soi-même : on quitte le groupe par le pied du panneau.
+  await expect(removeButton(personIn(members, alice))).toHaveCount(0);
+
+  // La recherche filtre les deux sections.
+  await search.fill(carol.user.displayName);
+  await expect(members.getByText("Aucun membre ne correspond.")).toBeVisible();
+  await expect(personIn(others, admin)).toHaveCount(0);
+
+  // Ajouter : un clic, Carol passe dans le groupe, qui en garde la trace.
+  await personIn(others, carol).getByRole("button", { name: "Ajouter" }).click();
+  await expect(personIn(members, carol)).toBeVisible();
+  await expect(personIn(others, carol)).toHaveCount(0);
+  await expect(details.getByRole("tab", { name: "Membres (3)" })).toBeVisible();
+  await expect(systemLine(page, `a ajouté ${carol.user.displayName} au groupe`)).toBeVisible();
+  await expect(carolPage.getByText(`${alice.user.displayName} vous a ajouté`)).toBeVisible();
+  await expect(sidebarItem(carolPage, channel.name)).toBeVisible();
+
+  // Retirer : un clic, Carol repasse dans « Ajouter au groupe » (de quoi
+  // rattraper une erreur) ; elle en est prévenue et le groupe quitte sa liste.
+  await search.fill("");
+  await expect(members.getByRole("heading")).toHaveText("Dans le groupe (3)");
+  await removeButton(personIn(members, carol)).click();
+  await expect(personIn(members, carol)).toHaveCount(0);
+  await expect(personIn(others, carol).getByRole("button", { name: "Ajouter" })).toBeVisible();
+  await expect(details.getByRole("tab", { name: "Membres (2)" })).toBeVisible();
+  await expect(systemLine(page, `a retiré ${carol.user.displayName} du groupe`)).toBeVisible();
+  await expect(carolPage.getByText(`${alice.user.displayName} vous a retiré du groupe`)).toBeVisible();
+  await expect(carolPage.getByRole("button", { name: new RegExp(channel.name) })).toHaveCount(0);
+
+  // Chez Bob, simple membre : il ajoute aussi, mais ne retire pas l'admin.
+  const bobPage = await openAs(browser, bob);
+  await openSalon(bobPage, channel.name);
+  await bobPage.getByRole("button", { name: /^\d+ membres?$/ }).click();
+  const bobDetails = bobPage.getByRole("dialog", { name: /^Détails de/ });
+  await expect(bobDetails.getByRole("searchbox", { name: "Rechercher une personne" })).not.toBeFocused();
+  await expect(personIn(toAdd(bobDetails), carol).getByRole("button", { name: "Ajouter" })).toBeVisible();
+  await expect(adminPill(memberRow(bobDetails, alice))).toBeVisible();
+  await expect(removeButton(memberRow(bobDetails, alice))).toHaveCount(0);
+  await bobDetails.getByRole("button", { name: "Fermer" }).click();
+
+  // « Général » (tout le chat en est membre) : la liste, sans section d'ajout
+  // ni « Retirer ».
+  await openSalon(bobPage, "Général");
+  await bobPage.getByRole("button", { name: "Détails du groupe" }).click();
+  const general = bobPage.getByRole("dialog", { name: /^Détails de .*Général/ });
+  await general.getByRole("tab", { name: /Membres/ }).click();
+  await expect(memberRow(general, carol)).toBeVisible();
+  await expect(toAdd(general)).toHaveCount(0);
+  await expect(general.getByRole("button", { name: "Retirer", exact: true })).toHaveCount(0);
 });
