@@ -2227,6 +2227,23 @@ dépendances relevées, aucune fonctionnalité nouvelle.
        surlignage à l'appui long, fondus (`Feedback.js`).
      Ni serveur ni web modifiés, aucune migration.
 
+## Itération 2026-12-03 — la fenêtre desktop vient devant sous Linux
+
+191. **Premier plan sous Linux (X11)** (`web/src-tauri/src/tray.rs`, `bring_to_front`) —
+     « sur Linux Mint, quand j'appuie sur N conversations non lues, la fenêtre ne s'affiche
+     pas au premier plan ». `set_focus` de Tauri (tao) appelle `gtk_window_present_with_time`
+     avec GDK_CURRENT_TIME, que GTK remplace sous X11 par l'heure du dernier clic ou de la
+     dernière frappe dans Chat. Le clic dans le menu du tray (dessiné par le panneau
+     Cinnamon) ou sur une notification ne compte pas : dès qu'on a cliqué ailleurs depuis,
+     le gestionnaire de fenêtres prend `_NET_ACTIVE_WINDOW` pour un vol de focus et se
+     contente de faire clignoter la fenêtre dans la barre des tâches. La fenêtre est
+     maintenant présentée avec l'heure actuelle du serveur X (`gdk_x11_get_server_time`,
+     crate `gdkx11`) ; cachée, elle s'affiche avec cette heure et prend le focus. Vaut pour
+     toutes les entrées qui ramènent la fenêtre : « Ouvrir Chat », « N conversations non
+     lues », clic de notification, seconde instance. Hors X11 (Wayland), comportement
+     inchangé ; Windows inchangé. `gtk` et `gdkx11` (0.18, déjà dans l'arbre via tao)
+     ajoutés aux dépendances Linux.
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier
