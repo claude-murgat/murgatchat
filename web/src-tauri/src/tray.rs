@@ -245,9 +245,8 @@ fn sync_with_window(app: &AppHandle) {
 }
 
 // Recale le menu sur l'état réel une fois show/hide appliqués. Sous Linux, redemande
-// aussi le focus d'une fenêtre qu'on vient d'afficher : set_focus ignore une fenêtre
-// encore cachée ou réduite, et GTK n'applique show/unminimize que plus tard, dans sa
-// boucle. La fenêtre revenait alors sans passer au premier plan.
+// aussi le premier plan d'une fenêtre qu'on vient d'afficher, si elle ne l'a pas eu
+// à l'affichage : GTK n'applique show/unminimize que plus tard, dans sa boucle.
 fn resync_later(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -258,13 +257,44 @@ fn resync_later(app: &AppHandle) {
             if menu_says_shown(&handle) {
                 if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
                     if !window.is_focused().unwrap_or(false) {
-                        let _ = window.set_focus();
+                        bring_to_front(&window);
                     }
                 }
             }
             sync_with_window(&handle);
         });
     });
+}
+
+// Sous Linux (X11 : Cinnamon de Linux Mint, GNOME, Xfce…), `set_focus` de Tauri
+// demande le premier plan avec GDK_CURRENT_TIME, que GTK remplace par l'heure du
+// dernier clic ou de la dernière frappe DANS Chat. Un clic dans le menu du tray
+// (dessiné par le panneau) ou sur une notification n'en est pas un : si l'on a
+// cliqué depuis dans une autre appli, le gestionnaire de fenêtres prend la demande
+// pour un vol de focus et la refuse, la fenêtre clignote dans la barre des tâches
+// sans venir devant. On la présente donc avec l'heure actuelle du serveur X.
+// Cachée, `present_with_time` l'affiche avec cette heure, et le gestionnaire de
+// fenêtres lui donne le focus à l'affichage. Hors X11 (Wayland), GTK fait comme
+// `set_focus`.
+#[cfg(target_os = "linux")]
+fn bring_to_front(window: &WebviewWindow) {
+    use gtk::prelude::*;
+
+    let Ok(gtk_window) = window.gtk_window() else {
+        let _ = window.set_focus();
+        return;
+    };
+    let timestamp = gtk_window
+        .window()
+        .and_then(|gdk_window| gdk_window.downcast::<gdkx11::X11Window>().ok())
+        .map(|x11_window| gdkx11::functions::x11_get_server_time(&x11_window))
+        .unwrap_or(gtk::gdk::ffi::GDK_CURRENT_TIME as u32);
+    gtk_window.present_with_time(timestamp);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bring_to_front(window: &WebviewWindow) {
+    let _ = window.set_focus();
 }
 
 // Ramène la fenêtre au premier plan (cachée, réduite ou derrière une autre). Depuis
@@ -277,7 +307,7 @@ pub fn show_main_window(app: &AppHandle) {
         };
         let _ = window.show();
         let _ = window.unminimize();
-        let _ = window.set_focus();
+        bring_to_front(&window);
         set_shown(&handle, true);
         resync_later(&handle);
     });

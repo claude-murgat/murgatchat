@@ -495,6 +495,8 @@ dependencies = [
 name = "chat-desktop"
 version = "1.6.26"
 dependencies = [
+ "gdkx11",
+ "gtk",
  "serde",
  "serde_json",
  "tauri",
