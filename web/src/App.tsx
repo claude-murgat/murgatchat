@@ -29,7 +29,6 @@ import type { DetailsTab } from "./components/ChannelDetailsModal.tsx";
 import NameGroupModal from "./components/NameGroupModal.tsx";
 import BrowseChannelsModal from "./components/BrowseChannelsModal.tsx";
 import NewDmModal from "./components/NewDmModal.tsx";
-import AddMembersModal from "./components/AddMembersModal.tsx";
 import DndModal from "./components/DndModal.tsx";
 import InviteModal from "./components/InviteModal.tsx";
 import ProfileModal from "./components/ProfileModal.tsx";
@@ -152,12 +151,15 @@ export default function App() {
   const [newChannelName, setNewChannelName] = useState("");
   const [showNewDm, setShowNewDm] = useState(false);
   const [showDnd, setShowDnd] = useState(false);
-  // Salon auquel ajouter des personnes (bouton « + Membres » de l'en-tête, ou
-  // panneau « Détails » d'un salon qui n'est pas forcément celui ouvert).
-  const [addMembersFor, setAddMembersFor] = useState<string | null>(null);
   // Panneau « Détails » d'un salon (nom, membres, quitter…) : ouvert depuis son
-  // en-tête ou depuis le menu contextuel de la barre latérale.
-  const [details, setDetails] = useState<{ channelId: string; tab: DetailsTab } | null>(null);
+  // en-tête ou depuis le menu contextuel de la barre latérale. « + Membres »
+  // l'ouvre sur l'onglet des membres, le curseur dans la recherche : on y
+  // ajoute et retire les personnes au même endroit.
+  const [details, setDetails] = useState<{
+    channelId: string;
+    tab: DetailsTab;
+    focusMemberSearch?: boolean;
+  } | null>(null);
   const [showBrowse, setShowBrowse] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -465,7 +467,6 @@ export default function App() {
       setChannels((prev) => prev.filter((c) => c.id !== channelId));
       setActiveChannelId((curr) => (curr === channelId ? null : curr));
       setDetails((curr) => (curr?.channelId === channelId ? null : curr));
-      setAddMembersFor((curr) => (curr === channelId ? null : curr));
       // Retiré par un autre membre : la conversation ne disparaît pas sans un mot.
       if (reason === "removed" && by && by.id !== user.id) {
         setToast({
@@ -988,11 +989,6 @@ export default function App() {
     setActiveChannelId(channel.id);
   }, []);
 
-  const onMembersAdded = useCallback((channel: Channel) => {
-    setChannels((prev) => prev.map((c) => (c.id === channel.id ? channel : c)));
-    setAddMembersFor(null);
-  }, []);
-
   // Le salon a quitté la liste (départ, suppression) : on referme ce qui le montrait.
   const onLeftChannel = useCallback((channelId: string) => {
     setChannels((prev) => prev.filter((c) => c.id !== channelId));
@@ -1236,7 +1232,10 @@ export default function App() {
             sharedFiles={sharedFiles}
             onSharedFilesHandled={() => setSharedFiles(null)}
             onSwitchChannel={onSelectChannel}
-            onAddMembers={() => activeChannel && setAddMembersFor(activeChannel.id)}
+            onAddMembers={() =>
+              activeChannel &&
+              setDetails({ channelId: activeChannel.id, tab: "members", focusMemberSearch: true })
+            }
             onShowDetails={(tab) => activeChannel && setDetails({ channelId: activeChannel.id, tab })}
             onNotifyLevelChange={onNotifyLevelChange}
             onBackToList={() => {
@@ -1275,15 +1274,12 @@ export default function App() {
               channel={ch}
               currentUser={user}
               initialTab={details.tab}
+              focusMemberSearch={details.focusMemberSearch}
               onClose={() => setDetails(null)}
               onSaved={onChannelUpdated}
               onLeft={onLeftChannel}
               onDeleted={onLeftChannel}
               onMembersChanged={onMembersChanged}
-              onAddMembers={() => {
-                setDetails(null);
-                setAddMembersFor(ch.id);
-              }}
             />
           );
         })()}
@@ -1334,19 +1330,6 @@ export default function App() {
           }}
         />
       )}
-      {addMembersFor &&
-        (() => {
-          const ch = channels.find((c) => c.id === addMembersFor);
-          if (!ch || ch.isDirect || ch.kind === "claude") return null;
-          return (
-            <AddMembersModal
-              channel={ch}
-              currentUserId={user.id}
-              onClose={() => setAddMembersFor(null)}
-              onAdded={onMembersAdded}
-            />
-          );
-        })()}
       {showDnd && (
         <DndModal
           // `as boolean` : l'expression vaut `null` quand dndUntil l'est — une

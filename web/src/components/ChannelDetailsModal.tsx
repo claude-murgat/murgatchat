@@ -1,19 +1,15 @@
 import { useState } from "react";
 import { api } from "../api.ts";
-import Avatar from "./Avatar.tsx";
-import type { Channel, SalonRole, User } from "../types.ts";
+import ChannelMembersTab from "./ChannelMembersTab.tsx";
+import type { Channel, User } from "../types.ts";
 import { useOverlayDismiss } from "../hooks/useOverlayDismiss.ts";
 import {
   canChangeVisibility,
   canDeleteSalon,
   canEditSalon,
   canManageMembers,
-  canManageRoles,
-  canRemoveMember,
   hasSalonHeir,
-  isBot,
   isOnlySalonAdmin,
-  isSalonAdmin,
   salonLabel,
   salonPeople,
 } from "../channelRules.ts";
@@ -39,33 +35,42 @@ interface ChannelDetailsModalProps {
   channel: Channel;
   currentUser: User;
   initialTab?: DetailsTab;
+  /** Curseur dans la recherche des membres dès l'ouverture (« + Membres »). */
+  focusMemberSearch?: boolean;
   onClose: () => void;
   onSaved: (channel: Channel) => void;
   onLeft: (channelId: string) => void;
   onDeleted: (channelId: string) => void;
   onMembersChanged: (channelId: string, members: User[]) => void;
-  /** Ouvre la fenêtre d'ajout de personnes (la fenêtre des détails se ferme). */
-  onAddMembers: () => void;
 }
 
 // Le panneau « Détails » d'un salon, ouvert en cliquant sur son nom : tout ce
 // qu'un membre peut faire au même endroit (1.6.0) — renommer et décrire,
-// voir/ajouter/retirer les membres, quitter ; supprimer, changer la
+// voir/ajouter/retirer les membres (dans l'onglet même, ChannelMembersTab),
+// quitter ; supprimer, changer la
 // visibilité, nommer ou retirer des admins et retirer un admin reviennent aux
 // admins du salon (et du chat). Le serveur revérifie chaque action.
 export default function ChannelDetailsModal({
   channel,
   currentUser,
   initialTab = "about",
+  focusMemberSearch = false,
   onClose,
   onSaved,
   onLeft,
   onDeleted,
   onMembersChanged,
-  onAddMembers,
 }: ChannelDetailsModalProps) {
   const overlayDismiss = useOverlayDismiss(onClose);
   const [tab, setTab] = useState<DetailsTab>(initialTab);
+  // L'onglet « Membres », une fois ouvert, reste monté (caché sous « À
+  // propos ») : sa recherche, son annuaire et les ajouts ou retraits en cours
+  // survivent à un aller-retour entre les onglets.
+  const [membersShown, setMembersShown] = useState(initialTab === "members");
+  const showTab = (t: DetailsTab) => {
+    setTab(t);
+    if (t === "members") setMembersShown(true);
+  };
   // Brouillons : null tant qu'on n'a pas touché au champ, qui suit alors le
   // salon en temps réel (un autre membre peut le renommer pendant qu'il est
   // ouvert — « Enregistrer » ne doit pas remettre l'ancien nom).
@@ -82,7 +87,6 @@ export default function ChannelDetailsModal({
   const editable = canEditSalon(channel, currentUser);
   const visibilityEditable = canChangeVisibility(channel, currentUser);
   const membersEditable = canManageMembers(channel);
-  const rolesEditable = canManageRoles(channel, currentUser);
   const deletable = canDeleteSalon(channel, currentUser);
   // La visibilité ne compte que si le lecteur peut encore la changer : un admin
   // du salon à qui l'on retire le rôle pendant qu'il édite perd les boutons
@@ -108,6 +112,9 @@ export default function ChannelDetailsModal({
   const makingPublic = visibilityEditable && !!channel.isPrivate && !isPrivate;
   const confirmPublic = confirm === "public" && makingPublic;
 
+  const showError = (err: Error | null) =>
+    setError(err && (ERROR_TEXT.get(err.message) ?? err.message));
+
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
@@ -115,8 +122,7 @@ export default function ChannelDetailsModal({
       await action();
     } catch (err) {
       // `request()` (api.ts) ne rejette qu'avec des Error : simple vue typée.
-      const message = (err as Error).message;
-      setError(ERROR_TEXT.get(message) ?? message);
+      showError(err as Error);
     } finally {
       setBusy(false);
     }
@@ -144,24 +150,6 @@ export default function ChannelDetailsModal({
     setPrivateDraft(priv);
     setConfirm((c) => (c === "public" ? null : c));
   };
-
-  // Nommer admin du salon, ou retirer ce rôle : le salon renvoyé (adminIds à
-  // jour) remplace la version locale ; channel:members prévient les autres.
-  // Rôle déjà en place : rien n'a changé, la réponse peut ne rien porter.
-  const setRole = (u: User, role: SalonRole) =>
-    run(async () => {
-      const res = await api.setMemberRole(channel.id, u.id, role);
-      if (res.channel) onSaved(res.channel);
-    });
-
-  const remove = (u: User) =>
-    run(async () => {
-      await api.removeMember(channel.id, u.id);
-      onMembersChanged(
-        channel.id,
-        channel.members.filter((m) => m.id !== u.id)
-      );
-    });
 
   const leave = () => {
     if (confirm !== "leave") return setConfirm("leave");
@@ -204,16 +192,16 @@ export default function ChannelDetailsModal({
           </button>
         </div>
         <div className="px-5 mt-3 flex gap-4 border-b border-slate-200" role="tablist">
-          <TabButton active={tab === "about"} onClick={() => setTab("about")}>
+          <TabButton active={tab === "about"} onClick={() => showTab("about")}>
             À propos
           </TabButton>
-          <TabButton active={tab === "members"} onClick={() => setTab("members")}>
+          <TabButton active={tab === "members"} onClick={() => showTab("members")}>
             Membres ({channel.members.length})
           </TabButton>
         </div>
 
         <div className="p-5 overflow-y-auto flex-1 min-h-0 space-y-4">
-          {tab === "about" ? (
+          {tab === "about" && (
             <form
               className="space-y-4"
               onSubmit={(e) => {
@@ -305,92 +293,17 @@ export default function ChannelDetailsModal({
                 </div>
               )}
             </form>
-          ) : (
-            <div className="space-y-1">
-              {membersEditable && (
-                <button
-                  type="button"
-                  onClick={onAddMembers}
-                  className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-aubergine-700 hover:bg-slate-100 font-medium"
-                >
-                  <span className="w-8 h-8 grid place-items-center rounded-md bg-slate-100 text-lg" aria-hidden="true">
-                    +
-                  </span>
-                  Ajouter des personnes
-                </button>
-              )}
-              {channel.members.map((u) => {
-                const admin = isSalonAdmin(channel, u);
-                const disabled = u.status === "disabled";
-                // Le seul admin garde son rôle : le salon en aurait sinon zéro
-                // (le serveur refuserait, 409 last_admin) ; ni le bot ni un compte
-                // désactivé ne peuvent être nommés (403 bot_protected,
-                // target_disabled).
-                const roleButton =
-                  rolesEditable &&
-                  (admin ? !isOnlySalonAdmin(channel, u) : !isBot(u) && !disabled);
-                // Badge « Désactivé » : pas dans « Général », dont tout le chat est
-                // membre — il y listerait les comptes désactivés (choix du
-                // propriétaire), sans rôle d'admin du salon à y expliquer.
-                const disabledBadge = disabled && !channel.isDefault;
-                const removable = canRemoveMember(channel, currentUser, u);
-                return (
-                  <div key={u.id} className="flex items-center gap-3 px-3 py-2 hover:bg-slate-50 rounded-md">
-                    <Avatar user={u} size={32} />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-medium truncate min-w-0">
-                          {u.displayName}
-                          {u.id === currentUser.id ? " (vous)" : ""}
-                        </span>
-                        {admin && (
-                          <span
-                            title="Admin du groupe"
-                            className="shrink-0 text-[11px] font-semibold text-blue-700 bg-blue-100 rounded-sm px-1.5 py-0.5"
-                          >
-                            Admin
-                          </span>
-                        )}
-                        {disabledBadge && (
-                          <span
-                            title="Compte désactivé"
-                            className="shrink-0 text-[11px] font-semibold text-slate-600 bg-slate-200 rounded-sm px-1.5 py-0.5"
-                          >
-                            Désactivé
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-slate-500 truncate">@{u.username}</div>
-                    </div>
-                    {(roleButton || removable) && (
-                      // Empilés sur mobile : deux boutons côte à côte ne
-                      // laisseraient presque plus de place au nom.
-                      <div className="shrink-0 flex flex-col items-end sm:flex-row sm:items-center">
-                        {roleButton && (
-                          <button
-                            type="button"
-                            onClick={() => void setRole(u, admin ? "member" : "admin")}
-                            disabled={busy}
-                            className="text-xs text-aubergine-700 hover:underline disabled:opacity-50 px-2 py-1 whitespace-nowrap"
-                          >
-                            {admin ? "Retirer admin" : "Nommer admin"}
-                          </button>
-                        )}
-                        {removable && (
-                          <button
-                            type="button"
-                            onClick={() => void remove(u)}
-                            disabled={busy}
-                            className="text-xs text-red-600 hover:underline disabled:opacity-50 px-2 py-1"
-                          >
-                            Retirer
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+          )}
+          {membersShown && (
+            <div hidden={tab !== "members"}>
+              <ChannelMembersTab
+                channel={channel}
+                currentUser={currentUser}
+                autoFocusSearch={focusMemberSearch}
+                onSaved={onSaved}
+                onMembersChanged={onMembersChanged}
+                onError={showError}
+              />
             </div>
           )}
           {error && <p className="text-sm text-red-600">{error}</p>}

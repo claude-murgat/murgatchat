@@ -2252,6 +2252,29 @@ dépendances relevées, aucune fonctionnalité nouvelle.
      modifiés, aucune migration : pas de redéploiement de la prod, les postes Linux reçoivent
      la mise à jour par l'updater intégré au prochain lancement.
 
+## Itération 2026-12-03 (fin) — ajouter et retirer les membres d'un groupe au même endroit
+
+194. **Membres d'un groupe en une seule liste** (`web/src/components/ChannelMembersTab.tsx`,
+     `ChannelDetailsModal.tsx`, `App.tsx`) — « dans la liste des membres d'un groupe je veux
+     pouvoir voir facilement et rapidement les membres inclus dans le groupe et les
+     ajouter/sortir rapidement de la même manière ». L'onglet « Membres » des détails d'un
+     groupe porte maintenant une recherche et deux sections : « Dans le groupe (N) », avec
+     « Retirer » et les rôles d'admin comme avant, puis « Ajouter au groupe », l'annuaire sans
+     les membres, avec « + Ajouter » en un clic. La recherche filtre les deux sections. Une
+     personne change de section dès que le serveur a répondu : un retrait par erreur se
+     rattrape d'un clic. On peut enchaîner les clics : les actions passent l'une après
+     l'autre, pour que deux réponses arrivées dans le désordre n'effacent pas un ajout. Le
+     bouton « + Membres » de l'en-tête ouvre cet onglet avec le curseur dans la recherche.
+     La fenêtre d'ajout séparée (`AddMembersModal`) disparaît ; l'étape « Ajouter des
+     personnes » de la création d'un groupe ne change pas. Les droits ne changent pas
+     (`channelRules.ts`) : « Général » montre la liste sans section d'ajout ni « Retirer »,
+     un simple membre ajoute et retire les membres mais pas un admin, et un bouton interdit
+     ne s'affiche pas. L'annuaire (`GET /users`) renvoie au plus 50 comptes : au-delà, une
+     ligne invite à préciser la recherche. Test e2e : vue, recherche, ajout, retrait (avec
+     les notifications de la personne concernée), droits d'un simple membre et de
+     « Général » (`e2e/tests/salons-manage.spec.js`). Web seulement ; serveur et appli
+     Android inchangés, aucune migration.
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier
