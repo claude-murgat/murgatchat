@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "chat-desktop"
-version = "1.6.27"
+version = "1.6.28"
 dependencies = [
  "gdkx11",
  "gtk",
