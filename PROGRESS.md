@@ -2275,6 +2275,36 @@ dépendances relevées, aucune fonctionnalité nouvelle.
      « Général » (`e2e/tests/salons-manage.spec.js`). Web seulement ; serveur et appli
      Android inchangés, aucune migration.
 
+## Itération 2026-12-04 — dépendances et failles de ws / engine.io
+
+195. **6 PR Dependabot fusionnées** (#533–#538) : claude-code-action 1.0.290 (#533) ;
+     @types/react 19.3.3 (#534) ; typescript-eslint 8.74 et @eslint-react/eslint-plugin
+     5.30.6 (#535) ; vite 8.4.0 (#536) ; nodemailer 10.6.1 côté serveur, dompurify 3.5.0 et
+     read-excel-file 9.3.20 côté web (#537) ; @types/node 24.19.4 et vitest 5.1.2 (#538).
+     #536 et #538 ont été rebasées pour que main soit l'arbre testé par la CI. Les
+     changements de comportement de DOMPurify 3.5.0 (`IN_PLACE`, `CUSTOM_ELEMENT_HANDLING`)
+     ne concernent pas notre seul appel (aperçu Word d'`AttachmentModal`).
+196. **Failles de ws, engine.io et cross-spawn corrigées** (`overrides` de
+     `server/package.json` et `web/package.json`, lockfiles). Ces dépendances indirectes sont
+     invisibles pour Dependabot (alertes désactivées) ; l'audit npm de prod les relevait déjà
+     avant le point 195 :
+     - côté serveur : engine.io 6.6.11 (GHSA-v775-f652-7rv6, déni de service sur une erreur
+       d'upgrade), ws 8.21.3 (GHSA-37g9-w4hg-h9qr, mémoire épuisée par des pongs
+       automatiques) et socket.io-adapter qui en dépend. Ce sont des failles « high »,
+       atteignables par le socket du chat sans être connecté ;
+     - cross-spawn 7.0.6 : faille « critical », mais seulement sous Windows.
+
+     `npm audit fix` sans `--force` monte engine.io en 6.6.13, socket.io-adapter en 2.5.9 et
+     cross-spawn en 7.1.2. Mais engine.io-client, même dans sa dernière version 6.6.8,
+     épingle `ws ~8.21.0`, côté serveur (client des tests) comme côté web. Un override
+     `"ws": "^8.23.0"` dans les deux `package.json` fait donc passer tout l'arbre à ws
+     8.23.1. Dans le navigateur, engine.io-client utilise le WebSocket natif et non ws. Côté
+     web, terser passe aussi en 5.51.4 (dev).
+
+     Vérifié : audit à 0 côté serveur (prod et dev) et côté web (prod). Il reste côté web les
+     4 failles modérées de dev de glob / minimatch, que seul `--force` corrigerait en
+     rétrogradant l'outillage. À retirer quand engine.io-client acceptera ws ≥ 8.23.
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier
