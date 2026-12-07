@@ -37,6 +37,14 @@ import PreferencesModal from "./components/PreferencesModal.tsx";
 import BugReportModal from "./components/BugReportModal.tsx";
 import UpdateBanner from "./components/UpdateBanner.tsx";
 import InstallPwaBanner from "./components/InstallPwaBanner.tsx";
+import SsoNudgeBanner from "./components/SsoNudgeBanner.tsx";
+import {
+  completeSsoReturn,
+  ssoErrorCode,
+  ssoErrorMessage,
+  ssoReturnOnce,
+  type SsoSession,
+} from "./sso.ts";
 import { checkForUpdate } from "./version.ts";
 import { setLogContext, logEvent } from "./logbuffer.ts";
 import {
@@ -51,6 +59,7 @@ import type {
   Message,
   NotificationEvent,
   NotifyLevel,
+  SsoConfig,
   Toast,
   UpdateInfo,
   User,
@@ -201,9 +210,43 @@ export default function App() {
   // pas échoué) : l'écran « Chargement… » reste affiché au lieu d'une liste vide
   // (« Aucun salon ») qui basculait ensuite sur la dernière conversation.
   const [channelsReady, setChannelsReady] = useState(false);
+  // Retour de Keycloak (web/PWA) trouvé dans l'adresse au chargement : déjà
+  // retiré de l'adresse (sso.ts), il est échangé AVANT la reprise de session,
+  // qu'il ouvre ou remplace (« Relier mon compte Keycloak »).
+  const [ssoReturn, setSsoReturn] = useState(() => ssoReturnOnce());
+  // Échec de ce retour : affiché par l'écran de connexion ou le bandeau Keycloak.
+  const [ssoError, setSsoError] = useState<string | null>(null);
+  // Connexion Keycloak du serveur (bandeau, profil, administration) ; null =
+  // inconnue (serveur antérieur, injoignable) : comme désactivée.
+  const [ssoConfig, setSsoConfig] = useState<SsoConfig | null>(null);
   const signedIn = !!user;
   useEffect(() => {
-    if (signedIn) return;
+    if (!ssoReturn) return;
+    let cancelled = false;
+    completeSsoReturn(ssoReturn)
+      .then((session) => {
+        if (cancelled) return;
+        setToken(session.token);
+        setUser(session.user);
+        setResumeFailed(false);
+        setSessionNotice(null);
+        setBootstrapped(true);
+      })
+      .catch((e) => {
+        // Sans session : l'écran de connexion le dit. Avec une session déjà
+        // ouverte (bouton « Relier »), elle reprend et le bandeau le dit.
+        if (!cancelled) setSsoError(ssoErrorMessage(ssoErrorCode(e)));
+      })
+      .finally(() => {
+        if (!cancelled) setSsoReturn(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ssoReturn]);
+
+  useEffect(() => {
+    if (signedIn || ssoReturn) return;
     if (!getToken()) {
       setBootstrapped(true);
       return;
@@ -250,7 +293,7 @@ export default function App() {
       clearTimeout(retry);
       window.removeEventListener("online", onOnline);
     };
-  }, [signedIn, resumeKey]);
+  }, [signedIn, resumeKey, ssoReturn]);
 
   useEffect(() => {
     channelsRef.current = channels;
@@ -344,6 +387,23 @@ export default function App() {
       clearInterval(iv);
     };
   }, [user]);
+
+  // Connexion Keycloak du serveur, relue à chaque ouverture de session.
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    api.ssoConfig().then(
+      (config) => {
+        if (!cancelled) setSsoConfig(config);
+      },
+      () => {
+        if (!cancelled) setSsoConfig(null);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   // Desktop (Tauri): auto-update via the updater plugin. On launch, check the
   // signed GitHub release endpoint; if a newer version exists, surface the SAME
@@ -852,7 +912,29 @@ export default function App() {
     setUser(u);
     setResumeFailed(false);
     setSessionNotice(null);
+    setSsoError(null);
   }, []);
+
+  // Session obtenue par le bandeau « Relier mon compte Keycloak » (app de
+  // bureau : sans quitter la page). Elle remplace celle en cours ; si Keycloak
+  // mène à un AUTRE compte du chat, on repart de zéro, socket compris (il est
+  // authentifié pour l'ancien compte).
+  const onSsoSession = useCallback(
+    (session: SsoSession) => {
+      if (session.user.id !== userId) {
+        closeSocket();
+        setSocket(null);
+        setChannels([]);
+        setActiveChannelId(null);
+        setChannelsReady(false);
+        restorePendingRef.current = true;
+      }
+      setToken(session.token);
+      setUser(session.user);
+      setSsoError(null);
+    },
+    [userId]
+  );
 
   const onLogout = useCallback(async () => {
     // Désabonner le push AVANT d'effacer le token : l'appel serveur de
@@ -1153,6 +1235,7 @@ export default function App() {
         resumeFailed={resumeFailed}
         onRetryResume={() => setResumeKey((k) => k + 1)}
         sessionNotice={sessionNotice}
+        ssoError={ssoError}
       />
     );
   }
@@ -1180,6 +1263,10 @@ export default function App() {
             }
           }}
         />
+      )}
+      {/* Passage à Keycloak (se masque seul pour un compte déjà relié). */}
+      {ssoConfig?.enabled && (
+        <SsoNudgeBanner user={user} initialError={ssoError} onSession={onSsoSession} />
       )}
       {/* Mobile web only (self-gates): invite to install the PWA, bottom of screen. */}
       <InstallPwaBanner />
@@ -1362,6 +1449,7 @@ export default function App() {
       {showProfile && (
         <ProfileModal
           user={user}
+          passwordLogin={ssoConfig?.passwordLogin ?? true}
           onClose={() => setShowProfile(false)}
           onUpdated={(u: User) => setUser(u)}
         />
@@ -1375,6 +1463,8 @@ export default function App() {
       {showAdmin && (
         <AdminPanelModal
           currentUser={user}
+          sso={ssoConfig}
+          onSsoChange={setSsoConfig}
           onClose={() => setShowAdmin(false)}
           onUserUpdated={(u: User) => setUser(u)}
         />

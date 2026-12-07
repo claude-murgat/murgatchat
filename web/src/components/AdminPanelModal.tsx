@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "../api.ts";
-import type { User } from "../types.ts";
+import type { SsoConfig, User } from "../types.ts";
 import Avatar from "./Avatar.tsx";
 import BugReportsPanel from "./BugReportsPanel.tsx";
+import KeycloakPanel from "./KeycloakPanel.tsx";
 import StoragePanel from "./StoragePanel.tsx";
 import { useOverlayDismiss } from "../hooks/useOverlayDismiss.ts";
 
@@ -20,7 +21,7 @@ interface AdminAction {
 }
 
 /** Onglets du panneau. */
-type TabKey = "users" | "reports" | "storage";
+type TabKey = "users" | "reports" | "storage" | "keycloak";
 
 /** Action en attente de confirmation. */
 interface ConfirmAction {
@@ -90,11 +91,20 @@ function roleBadge(u: User) {
 
 interface AdminPanelModalProps {
   currentUser: User;
+  /** Connexion Keycloak du serveur : l'onglet « Keycloak » n'existe que si elle est active. */
+  sso?: SsoConfig | null;
+  onSsoChange?: (config: SsoConfig) => void;
   onClose: () => void;
   onUserUpdated?: (user: User) => void;
 }
 
-export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }: AdminPanelModalProps) {
+export default function AdminPanelModal({
+  currentUser,
+  sso,
+  onSsoChange,
+  onClose,
+  onUserUpdated,
+}: AdminPanelModalProps) {
   const overlayDismiss = useOverlayDismiss(onClose);
   const [tab, setTab] = useState<TabKey>("users");
   const [users, setUsers] = useState<User[]>([]);
@@ -233,10 +243,18 @@ export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }:
           <TabButton active={tab === "storage"} onClick={() => setTab("storage")}>
             Stockage
           </TabButton>
+          {sso?.enabled && (
+            <TabButton active={tab === "keycloak"} onClick={() => setTab("keycloak")}>
+              Keycloak
+            </TabButton>
+          )}
         </nav>
 
         {tab === "reports" && <BugReportsPanel />}
         {tab === "storage" && <StoragePanel />}
+        {tab === "keycloak" && sso?.enabled && (
+          <KeycloakPanel sso={sso} onSsoChange={(c) => onSsoChange?.(c)} />
+        )}
 
         {tab === "users" && (
           <div className="p-3 border-b border-slate-200">
@@ -268,6 +286,14 @@ export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }:
                         {u.displayName}
                       </span>
                       {roleBadge(u)}
+                      {u.ssoLinked && (
+                        <span
+                          title="Compte relié à Keycloak"
+                          className="text-[11px] font-semibold text-violet-700 bg-violet-100 rounded-sm px-1.5 py-0.5"
+                        >
+                          Keycloak
+                        </span>
+                      )}
                       {disabled && (
                         <span className="text-[11px] font-semibold text-slate-600 bg-slate-200 rounded-sm px-1.5 py-0.5">
                           Désactivé

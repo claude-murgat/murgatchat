@@ -7,10 +7,14 @@ import type {
   PollUpdateEvent,
   SalonRole,
   SearchResult,
+  SsoConfig,
+  SsoDirectory,
+  SsoStartResponse,
+  User,
 } from "./types.ts";
 import { isTauri, openExternal } from "./desktop.ts";
 import { logEvent } from "./logbuffer.ts";
-import { MessagesResponseSchema } from "../../shared/contracts.ts";
+import { MessagesResponseSchema, SsoDirectorySchema } from "../../shared/contracts.ts";
 
 // The server address is configurable at runtime from the login screen and
 // persisted in localStorage, so the same build can point at any server.
@@ -100,6 +104,8 @@ interface RequestOptions {
   auth?: boolean;
   /** Délai maximal d'une lecture (GET), en ms ; sans effet sur les écritures. */
   timeoutMs?: number;
+  /** Autre serveur que celui enregistré (adresse en cours de saisie à la connexion). */
+  base?: string;
 }
 
 // Délai maximal des lectures (GET). Sans lui, une connexion morte — réveil de
@@ -126,7 +132,7 @@ function timeoutError(path: string, ms: number) {
 
 async function request(
   path: string,
-  { method = "GET", body, auth = true, timeoutMs }: RequestOptions = {}
+  { method = "GET", body, auth = true, timeoutMs, base }: RequestOptions = {}
 ) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (auth) {
@@ -142,7 +148,7 @@ async function request(
   try {
     let res;
     try {
-      res = await fetch(`${getApiBaseUrl()}${path}`, {
+      res = await fetch(`${base || getApiBaseUrl()}${path}`, {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
@@ -323,6 +329,32 @@ export const api = {
   listInvitations: () => request("/auth/invitations"),
   getInvitation: (token: string) =>
     request(`/auth/invitations/${encodeURIComponent(token)}`, { auth: false }),
+  // Connexion Keycloak (SSO, server/src/routes/sso.ts ; déroulé dans sso.ts).
+  // La configuration se lit pour l'adresse saisie sur l'écran de connexion,
+  // pas encore enregistrée (vide : le serveur enregistré).
+  ssoConfig: (baseUrl?: string): Promise<SsoConfig> =>
+    request("/auth/sso/config", { auth: false, base: normalizeBaseUrl(baseUrl) || undefined }),
+  ssoStart: (body: {
+    returnTo: string;
+    client: "web" | "desktop" | "android";
+  }): Promise<SsoStartResponse> =>
+    request("/auth/sso/start", { method: "POST", body, auth: false }),
+  // Même réponse que login : { token, user }.
+  ssoExchange: (body: {
+    loginId: string;
+    code: string;
+    secret: string;
+  }): Promise<{ token: string; user: User }> =>
+    request("/auth/sso/exchange", { method: "POST", body, auth: false }),
+  // Admins : chaque compte face à l'annuaire Keycloak. Le serveur peut attendre
+  // Keycloak (jeton de service puis liste, 10 s chacun) : délai allongé.
+  ssoDirectory: (refresh = false): Promise<SsoDirectory> =>
+    request(`/auth/sso/directory${refresh ? "?refresh=1" : ""}`, { timeoutMs: 45_000 }).then(
+      (d) => checkContract(SsoDirectorySchema, d, "GET /auth/sso/directory")
+    ),
+  // Admins : couper / rétablir la connexion par mot de passe (valeur effective en retour).
+  setPasswordLogin: (passwordLogin: boolean): Promise<{ passwordLogin: boolean }> =>
+    request("/auth/sso/settings", { method: "PUT", body: { passwordLogin } }),
   setDnd: (minutes: number) => request("/auth/dnd", { method: "POST", body: { minutes } }),
   setDndSchedule: (enabled: boolean, start: string, end: string) =>
     request("/auth/dnd-schedule", {

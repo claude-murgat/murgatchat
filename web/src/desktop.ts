@@ -92,10 +92,16 @@ export function isAppHidden() {
 // Open an external URL in the OS default browser via the opener plugin.
 // Exported so buttons (not just <a> links) can reach the browser under Tauri —
 // window.open is swallowed by the webview (same root cause as #43).
-export function openExternal(url: string) {
-  import("@tauri-apps/plugin-opener")
+// Résolue à faux si le navigateur n'a pas pu être ouvert (la connexion Keycloak
+// l'attend : sans navigateur, rien ne reviendra).
+export function openExternal(url: string): Promise<boolean> {
+  return import("@tauri-apps/plugin-opener")
     .then((mod) => mod.openUrl(url))
-    .catch((e) => console.error("[desktop] openUrl failed:", e));
+    .then(() => true)
+    .catch((e) => {
+      console.error("[desktop] openUrl failed:", e);
+      return false;
+    });
 }
 
 // Under Tauri, <a target="_blank"> / external links don't reach the OS — the

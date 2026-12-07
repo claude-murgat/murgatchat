@@ -5,6 +5,10 @@ use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg(target_os = "linux")]
 mod linux_notifications;
+// Connexion Keycloak : retour du navigateur sur 127.0.0.1 (sso_loopback, pur
+// std) et commandes appelées par le front (sso).
+mod sso;
+mod sso_loopback;
 mod tray;
 
 // AppUserModelID de l'app : DOIT être identique à l'identifiant Tauri, à l'app_id
@@ -304,7 +308,9 @@ fn main() {
             tray::set_tray_badge,
             notify_desktop,
             clear_desktop_notifications,
-            can_self_update
+            can_self_update,
+            sso::sso_loopback_start,
+            sso::sso_loopback_cancel
         ])
         .setup(|app| {
             // Fixe l'AppUserModelID explicite du process = app_id des toasts = AUMID

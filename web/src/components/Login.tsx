@@ -1,6 +1,8 @@
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useCallback, type FormEvent } from "react";
 import { api, setToken, getApiBaseUrl, setApiBaseUrl, pingServer } from "../api.ts";
-import type { User } from "../types.ts";
+import type { SsoConfig, User } from "../types.ts";
+import { tokenFromUrl, clearUrlQuery } from "../urlQuery.ts";
+import { useSsoLogin, type SsoSession } from "../sso.ts";
 // Intégré au bundle (data URI) : affiché hors ligne et dans l'appli de bureau.
 import logoBlanc from "../brand/logo-murgat-chat-blanc.svg?inline";
 
@@ -52,33 +54,20 @@ interface LoginProps {
   onRetryResume?: () => void;
   /** Pourquoi le serveur a fermé la session en cours (compte désactivé…). */
   sessionNotice?: string | null;
+  /** Échec du retour de Keycloak (web), message prêt à afficher. */
+  ssoError?: string | null;
 }
 
-function tokenFromUrl(key: string) {
-  try {
-    return new URLSearchParams(window.location.search).get(key) || "";
-  } catch {
-    return "";
-  }
-}
-
-function clearUrlQuery() {
-  try {
-    const u = new URL(window.location.href);
-    if (u.search) {
-      u.search = "";
-      window.history.replaceState({}, "", u.toString());
-    }
-  } catch {
-    /* ignore */
-  }
-}
+// Connexion Keycloak inconnue (serveur injoignable ou antérieur) : seulement le
+// mot de passe, comme avant.
+const SSO_OFF: SsoConfig = { enabled: false, passwordLogin: true };
 
 export default function Login({
   onLoggedIn,
   resumeFailed,
   onRetryResume,
   sessionNotice,
+  ssoError,
 }: LoginProps) {
   const urlInvite = tokenFromUrl("invite");
   const urlReset = tokenFromUrl("reset");
@@ -103,6 +92,22 @@ export default function Login({
   // accounts yet, so the UI surfaces "create the admin account" instead of
   // hiding the option behind the misleading "I have an invitation" link.
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  // Connexion Keycloak du serveur saisi (GET /auth/sso/config), relue quand
+  // l'adresse change. `passwordLogin` faux : seul le bouton Keycloak reste.
+  const [sso, setSso] = useState<SsoConfig>(SSO_OFF);
+  const [ssoReloadKey, setSsoReloadKey] = useState(0);
+  const onSsoSession = useCallback(
+    (session: SsoSession) => {
+      setToken(session.token);
+      onLoggedIn(session.user);
+    },
+    [onLoggedIn]
+  );
+  const ssoLogin = useSsoLogin(onSsoSession, ssoError);
+  const passwordAllowed = sso.passwordLogin;
+  // Mot de passe coupé : l'écran se réduit au bouton Keycloak, même arrivé par
+  // un lien d'invitation ou de réinitialisation.
+  const view: Mode = passwordAllowed ? mode : "login";
 
   // Invite flow
   const [inviteCode, setInviteCode] = useState(urlInvite);
@@ -154,6 +159,24 @@ export default function Login({
     }, 300);
     return () => clearTimeout(t);
   }, [serverUrl]);
+
+  // Même rythme pour la configuration Keycloak. Un échec (serveur injoignable,
+  // ou antérieur à la connexion Keycloak) vaut « pas de Keycloak ».
+  useEffect(() => {
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const config = await api.ssoConfig(serverUrl);
+        if (!cancelled) setSso({ enabled: !!config.enabled, passwordLogin: config.passwordLogin !== false });
+      } catch {
+        if (!cancelled) setSso(SSO_OFF);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [serverUrl, ssoReloadKey]);
 
   // Validate the invitation code when registering, to prefill the email.
   // Skipped in bootstrap (no accounts yet → no invitations exist either).
@@ -241,6 +264,9 @@ export default function Login({
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Mot de passe coupé : le formulaire est masqué (Entrée dans l'adresse du
+    // serveur ne doit rien envoyer).
+    if (!passwordAllowed) return;
     const base = setApiBaseUrl(serverUrl);
     if (!base) {
       setError("Indiquez l'adresse du serveur (ex. https://chat.exemple.fr).");
@@ -304,22 +330,37 @@ export default function Login({
         onLoggedIn(res.user);
       }
     } catch (err) {
-      setError((err instanceof Error ? err.message : "") || "Erreur");
+      const message = (err instanceof Error ? err.message : "") || "Erreur";
+      if (message === "password_login_disabled") {
+        // Coupé par un admin depuis l'affichage de l'écran : on le relit.
+        setError("La connexion par mot de passe est désactivée : connecte-toi avec Keycloak.");
+        setSsoReloadKey((k) => k + 1);
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  function startSso() {
+    setError(null);
+    setInfo(null);
+    const base = setApiBaseUrl(serverUrl);
+    if (base) setServerUrl(base);
+    ssoLogin.start(base);
+  }
+
   const subtitle =
-    mode === "login"
-      ? needsBootstrap
+    view === "login"
+      ? needsBootstrap && passwordAllowed
         ? "Ce serveur n'a pas encore de compte."
         : "Bon retour parmi nous."
-      : mode === "register"
+      : view === "register"
       ? needsBootstrap
         ? "Création du compte admin (premier compte du serveur)."
         : "Inscription sur invitation."
-      : mode === "forgot"
+      : view === "forgot"
       ? "Réinitialiser votre mot de passe."
       : "Choisissez un nouveau mot de passe.";
 
@@ -363,14 +404,14 @@ export default function Login({
             )}
           </div>
 
-          {mode === "login" && sessionNotice && (
+          {view === "login" && sessionNotice && (
             <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
               <div className="font-semibold">Session fermée</div>
               <div className="opacity-90 mt-0.5">{sessionNotice}</div>
             </div>
           )}
 
-          {mode === "login" && resumeFailed && (
+          {view === "login" && resumeFailed && (
             <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
               <div className="font-semibold">Serveur injoignable</div>
               <div className="opacity-90 mt-0.5">
@@ -387,7 +428,7 @@ export default function Login({
             </div>
           )}
 
-          {mode === "login" && needsBootstrap && (
+          {view === "login" && needsBootstrap && passwordAllowed && (
             <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
               <div className="font-semibold">Premier démarrage 🎉</div>
               <div className="opacity-90 mt-0.5">
@@ -403,7 +444,44 @@ export default function Login({
             </div>
           )}
 
-          {mode === "login" && (
+          {view === "login" && sso.enabled && (
+            <div className="space-y-2">
+              {ssoLogin.phase === "waiting" ? (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 flex items-center gap-3">
+                  <span className="flex-1">Connexion en cours dans ton navigateur…</span>
+                  <button
+                    type="button"
+                    onClick={ssoLogin.cancel}
+                    className="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-500 text-center">Compte Charles Murgat</p>
+                  <button
+                    type="button"
+                    onClick={startSso}
+                    disabled={ssoLogin.phase !== "idle" || busy}
+                    className="w-full bg-aubergine-700 hover:bg-aubergine-800 text-white font-medium rounded-md py-2 disabled:opacity-60"
+                  >
+                    {ssoLogin.phase === "starting" ? "…" : "Se connecter avec Keycloak"}
+                  </button>
+                </>
+              )}
+              {ssoLogin.error && <div className="text-sm text-red-600">{ssoLogin.error}</div>}
+              {passwordAllowed && (
+                <div className="flex items-center gap-3 pt-2 text-xs text-slate-400">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  ou avec un mot de passe
+                  <span className="h-px flex-1 bg-slate-200" />
+                </div>
+              )}
+            </div>
+          )}
+
+          {view === "login" && passwordAllowed && (
             <input
               className="w-full border rounded-md px-3 py-2"
               placeholder="email ou nom d'utilisateur"
@@ -413,7 +491,7 @@ export default function Login({
             />
           )}
 
-          {mode === "register" && (
+          {view === "register" && (
             <>
               {!needsBootstrap && (
                 <div className="space-y-1">
@@ -458,7 +536,7 @@ export default function Login({
             </>
           )}
 
-          {mode === "forgot" && (
+          {view === "forgot" && (
             <input
               className="w-full border rounded-md px-3 py-2"
               placeholder="email ou nom d'utilisateur"
@@ -468,7 +546,7 @@ export default function Login({
             />
           )}
 
-          {mode === "reset" && (
+          {view === "reset" && (
             <div className="space-y-1">
               <input
                 className="w-full border rounded-md px-3 py-2"
@@ -485,7 +563,7 @@ export default function Login({
             </div>
           )}
 
-          {mode !== "forgot" && (
+          {passwordAllowed && view !== "forgot" && (
             <div className="relative">
               <input
                 className="w-full border rounded-md px-3 py-2 pr-11"
@@ -519,82 +597,92 @@ export default function Login({
           {error && <div className="text-sm text-red-600">{error}</div>}
           {info && <div className="text-sm text-green-700">{info}</div>}
 
-          <button
-            type="submit"
-            disabled={
-              busy ||
-              (mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk) ||
-              (mode === "reset" && !!resetCode.trim() && !resetOk)
-            }
-            className="w-full bg-aubergine-700 hover:bg-aubergine-800 text-white font-medium rounded-md py-2 disabled:opacity-60"
-          >
-            {busy
-              ? "..."
-              : mode === "login"
-              ? "Se connecter"
-              : mode === "register"
-              ? needsBootstrap
-                ? "Créer le compte admin"
-                : "S'inscrire"
-              : mode === "forgot"
-              ? "Envoyer le lien"
-              : "Définir le mot de passe"}
-          </button>
+          {passwordAllowed && (
+            <button
+              type="submit"
+              disabled={
+                busy ||
+                ssoLogin.phase !== "idle" ||
+                (mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk) ||
+                (mode === "reset" && !!resetCode.trim() && !resetOk)
+              }
+              className={`w-full font-medium rounded-md py-2 disabled:opacity-60 ${
+                // Keycloak en bouton principal : le mot de passe passe au second plan.
+                sso.enabled && mode === "login"
+                  ? "border border-aubergine-700 text-aubergine-700 hover:bg-slate-50"
+                  : "bg-aubergine-700 hover:bg-aubergine-800 text-white"
+              }`}
+            >
+              {busy
+                ? "..."
+                : mode === "login"
+                ? "Se connecter"
+                : mode === "register"
+                ? needsBootstrap
+                  ? "Créer le compte admin"
+                  : "S'inscrire"
+                : mode === "forgot"
+                ? "Envoyer le lien"
+                : "Définir le mot de passe"}
+            </button>
+          )}
 
-          <div className="flex flex-col gap-1">
-            {mode === "login" && (
-              <>
-                {!needsBootstrap && (
+          {passwordAllowed && (
+            <div className="flex flex-col gap-1">
+              {mode === "login" && (
+                <>
+                  {!needsBootstrap && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode("register")}
+                      className="w-full text-aubergine-700 text-sm hover:underline"
+                    >
+                      J'ai une invitation — s'inscrire
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => switchMode("register")}
+                    onClick={() => switchMode("forgot")}
                     className="w-full text-aubergine-700 text-sm hover:underline"
                   >
-                    J'ai une invitation — s'inscrire
+                    Mot de passe oublié ?
                   </button>
-                )}
+                </>
+              )}
+              {mode === "register" && (
                 <button
                   type="button"
-                  onClick={() => switchMode("forgot")}
+                  onClick={() => switchMode("login")}
                   className="w-full text-aubergine-700 text-sm hover:underline"
                 >
-                  Mot de passe oublié ?
+                  Déjà un compte ? Se connecter
                 </button>
-              </>
-            )}
-            {mode === "register" && (
-              <button
-                type="button"
-                onClick={() => switchMode("login")}
-                className="w-full text-aubergine-700 text-sm hover:underline"
-              >
-                Déjà un compte ? Se connecter
-              </button>
-            )}
-            {(mode === "forgot" || mode === "reset") && (
-              <>
-                {mode === "forgot" && (
+              )}
+              {(mode === "forgot" || mode === "reset") && (
+                <>
+                  {mode === "forgot" && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode("reset")}
+                      className="w-full text-aubergine-700 text-sm hover:underline"
+                    >
+                      J'ai déjà un code — réinitialiser
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => switchMode("reset")}
+                    onClick={() => {
+                      clearUrlQuery();
+                      switchMode("login");
+                    }}
                     className="w-full text-aubergine-700 text-sm hover:underline"
                   >
-                    J'ai déjà un code — réinitialiser
+                    Retour à la connexion
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearUrlQuery();
-                    switchMode("login");
-                  }}
-                  className="w-full text-aubergine-700 text-sm hover:underline"
-                >
-                  Retour à la connexion
-                </button>
-              </>
-            )}
-          </div>
+                </>
+              )}
+            </div>
+          )}
         </form>
       </div>
     </div>

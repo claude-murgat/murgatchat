@@ -5,13 +5,23 @@ import { useOverlayDismiss } from "../hooks/useOverlayDismiss.ts";
 
 interface ProfileModalProps {
   user: User;
+  /** Connexion par mot de passe permise sur le serveur (valeur effective). */
+  passwordLogin?: boolean;
   onClose: () => void;
   /** Reçoit le publicUser rafraîchi après un changement de nom affiché. */
   onUpdated: (user: User) => void;
 }
 
-export default function ProfileModal({ user, onClose, onUpdated }: ProfileModalProps) {
+export default function ProfileModal({
+  user,
+  passwordLogin = true,
+  onClose,
+  onUpdated,
+}: ProfileModalProps) {
   const overlayDismiss = useOverlayDismiss(onClose);
+  // Rien à changer sans mot de passe local (compte créé par Keycloak), ni
+  // quand la connexion par mot de passe est coupée (Keycloak seul).
+  const canChangePassword = user.hasPassword !== false && passwordLogin;
   const [displayName, setDisplayName] = useState(user.displayName);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -73,6 +83,8 @@ export default function ProfileModal({ user, onClose, onUpdated }: ProfileModalP
       // `request()` (api.ts) ne rejette qu'avec des Error : simple vue typée.
       if ((err as Error).message === "invalid_current_password") {
         setError("Mot de passe actuel incorrect.");
+      } else if ((err as Error).message === "password_login_disabled") {
+        setError("La connexion par mot de passe est désactivée : connecte-toi avec Keycloak.");
       } else {
         setError((err as Error).message || "Erreur");
       }
@@ -118,44 +130,46 @@ export default function ProfileModal({ user, onClose, onUpdated }: ProfileModalP
             </div>
           </form>
 
-          <div className="border-t border-slate-200" />
+          {canChangePassword && <div className="border-t border-slate-200" />}
 
-          <form onSubmit={savePassword} className="space-y-2">
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
-              Changer de mot de passe
-            </label>
-            <input
-              className="w-full border rounded-md px-3 py-2"
-              type="password"
-              placeholder="Mot de passe actuel"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-            />
-            <input
-              className="w-full border rounded-md px-3 py-2"
-              type="password"
-              placeholder="Nouveau mot de passe"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-            />
-            <input
-              className="w-full border rounded-md px-3 py-2"
-              type="password"
-              placeholder="Nouveau mot de passe (confirmation)"
-              autoComplete="new-password"
-              value={newPassword2}
-              onChange={(e) => setNewPassword2(e.target.value)}
-            />
-            <button
-              type="submit"
-              disabled={busyPwd}
-              className="w-full px-3 py-2 rounded-md bg-aubergine-700 text-white font-medium disabled:opacity-50"
-            >
-              {busyPwd ? "…" : "Mettre à jour le mot de passe"}
-            </button>
-          </form>
+          {canChangePassword && (
+            <form onSubmit={savePassword} className="space-y-2">
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                Changer de mot de passe
+              </label>
+              <input
+                className="w-full border rounded-md px-3 py-2"
+                type="password"
+                placeholder="Mot de passe actuel"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+              <input
+                className="w-full border rounded-md px-3 py-2"
+                type="password"
+                placeholder="Nouveau mot de passe"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <input
+                className="w-full border rounded-md px-3 py-2"
+                type="password"
+                placeholder="Nouveau mot de passe (confirmation)"
+                autoComplete="new-password"
+                value={newPassword2}
+                onChange={(e) => setNewPassword2(e.target.value)}
+              />
+              <button
+                type="submit"
+                disabled={busyPwd}
+                className="w-full px-3 py-2 rounded-md bg-aubergine-700 text-white font-medium disabled:opacity-50"
+              >
+                {busyPwd ? "…" : "Mettre à jour le mot de passe"}
+              </button>
+            </form>
+          )}
 
           {error && <div className="text-sm text-red-600">{error}</div>}
           {info && <div className="text-sm text-green-700">{info}</div>}

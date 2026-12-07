@@ -17,7 +17,12 @@ export type {
   Poll,
   PollOption,
   PollUpdateEvent,
+  SsoConfig,
+  SsoStartResponse,
+  KeycloakStatus,
+  LoginMethod,
 } from "../../shared/contracts.ts";
+import type { KeycloakStatus, LoginMethod } from "../../shared/contracts.ts";
 
 /** Utilisateur tel qu'exposé par l'API (publicUser). */
 export interface User {
@@ -33,6 +38,37 @@ export interface User {
   dndScheduleEnabled: boolean;
   dndStart: string | null;
   dndEnd: string | null;
+  // État de connexion (bascule vers Keycloak) : seulement dans les réponses
+  // /auth/* sur son propre compte et dans la liste des comptes de
+  // l'administration (accountUser côté serveur) — jamais chez les membres ni
+  // les auteurs de messages. Absents d'un serveur antérieur.
+  /** Relié à un compte Keycloak. */
+  ssoLinked?: boolean;
+  /** A un mot de passe local (faux pour un compte créé par Keycloak). */
+  hasPassword?: boolean;
+  lastLoginAt?: string | null;
+  lastLoginMethod?: LoginMethod | null;
+}
+
+/** Un compte du chat face à l'annuaire Keycloak (GET /auth/sso/directory). */
+export interface SsoDirectoryUser {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  status: string;
+  isAdmin: boolean;
+  keycloak: KeycloakStatus;
+  lastLoginAt: string | null;
+  lastLoginMethod: LoginMethod | null;
+}
+
+/** Réponse de GET /auth/sso/directory (admins). */
+export interface SsoDirectory {
+  /** Faux : annuaire injoignable ou refusé, raison en français dans `reason`. */
+  available: boolean;
+  reason?: string;
+  users: SsoDirectoryUser[];
 }
 
 /** Aperçu du dernier message d'une conversation (liste latérale). */
