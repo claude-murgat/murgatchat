@@ -14,7 +14,12 @@ model User {
   email        String    @unique
   username     String    @unique
   displayName  String
-  passwordHash String
+  // null = pas de mot de passe local (compte créé par une connexion Keycloak) :
+  // la connexion par mot de passe répond alors invalid_credentials.
+  passwordHash String?
+  // Identifiant (`sub`) du compte Keycloak relié, posé à la première connexion
+  // Keycloak (routes/sso.ts). null = pas encore relié. Jamais exposé aux clients.
+  keycloakSub  String?   @unique
   avatarColor  String    @default("#4A154B")
   status       String    @default("active") // "active" | "disabled" (soft delete)
   isAdmin      Boolean   @default(false)
@@ -24,6 +29,10 @@ model User {
   dndStart     String?
   dndEnd       String?
   createdAt    DateTime  @default(now())
+  // Dernière connexion réussie et sa méthode : "password" | "keycloak". Sert au
+  // suivi de la bascule vers Keycloak (onglet « Keycloak » du panneau d'admin).
+  lastLoginAt     DateTime?
+  lastLoginMethod String?
 
   memberships Membership[]
   messages    Message[]
@@ -38,6 +47,7 @@ model User {
   supportConversations SupportConversation[]
   pollOptionsAdded PollOption[]
   pollVotes   PollVote[]
+  ssoLogins   SsoLogin[]
 }
 
 model Channel {
@@ -370,4 +380,41 @@ model SupportConversation {
   attachments Attachment[]
 
   @@index([userId, createdAt])
+}
+
+// Connexion Keycloak en cours (routes/sso.ts). Le serveur est le seul client
+// Keycloak : une ligne par tentative, de POST /auth/sso/start jusqu'à l'échange
+// du code à usage unique par le client qui l'a lancée (POST /auth/sso/exchange).
+// `id` sert aussi de `state` OIDC. Seules les EMPREINTES (sha256) du secret
+// d'échange et du code de résultat sont stockées. `pkceVerifier` est vidé dès
+// le retour de Keycloak : un `state` ne sert qu'une fois. Les lignes expirées
+// depuis plus d'une heure sont purgées au fil des POST /auth/sso/start.
+model SsoLogin {
+  id           String    @id
+  nonce        String
+  pkceVerifier String
+  // Où renvoyer le navigateur après Keycloak (page web, boucle locale de l'app
+  // de bureau, schéma de l'app Android), validé par liste blanche au départ.
+  returnTo     String
+  client       String // "web" | "desktop" | "android"
+  secretHash   String
+  codeHash     String?   @unique
+  userId       String?
+  // Raison d'un échec renvoyée au client (sso_error) : plus d'échange possible.
+  error        String?
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime
+  consumedAt   DateTime?
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+// Réglages modifiables depuis le panneau d'admin, sans redéploiement.
+// "passwordLogin" (booléen, absent = true) : connexion par mot de passe permise.
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
 }
