@@ -247,7 +247,7 @@ compte Keycloak ». Sur un téléphone, avec un serveur où Keycloak est configu
 2. idem après avoir forcé l'arrêt de l'appli pendant le passage dans le navigateur
    (démarrage à froid : la connexion en attente est relue d'AsyncStorage) ;
 3. retour arrière depuis le navigateur sans se connecter : l'appli reste sur « Connexion
-   en cours dans ton navigateur… » ; « Annuler » l'efface et le bouton relance ;
+   en cours dans votre navigateur… » ; « Annuler » l'efface et le bouton relance ;
 4. connexion par mot de passe coupée dans le panneau d'administration → seul le bouton
    Keycloak reste.
 

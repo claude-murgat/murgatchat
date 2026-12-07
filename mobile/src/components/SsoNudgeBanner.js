@@ -87,7 +87,7 @@ export default function SsoNudgeBanner() {
       <View style={styles.body}>
         <Text style={styles.text}>
           {waiting
-            ? "Connexion en cours dans ton navigateur…"
+            ? "Connexion en cours dans votre navigateur…"
             : "Le chat passe à la connexion Keycloak."}
         </Text>
         {error && <Text style={styles.error}>{error}</Text>}
@@ -109,7 +109,7 @@ export default function SsoNudgeBanner() {
             </Pressable>
           )}
         </View>
-        <Text style={styles.small}>Pas de compte Keycloak ? Demande-le à l'informatique.</Text>
+        <Text style={styles.small}>Pas de compte Keycloak ? Demandez-le à l'informatique.</Text>
       </View>
       <Pressable onPress={dismiss} hitSlop={10} accessibilityLabel="Masquer">
         <Text style={styles.close}>✕</Text>

@@ -24,14 +24,14 @@ export const SSO_OFF = { enabled: false, passwordLogin: true };
 
 const SSO_ERRORS = {
   cancelled: "Connexion annulée.",
-  disabled: "Ce compte est désactivé dans le chat. Contacte un administrateur.",
+  disabled: "Ce compte est désactivé dans le chat. Contactez un administrateur.",
   email_unverified:
-    "Ton adresse e-mail n'est pas vérifiée dans Keycloak. Contacte l'informatique.",
-  email_missing: "Ton compte Keycloak n'a pas d'adresse e-mail. Contacte l'informatique.",
+    "Votre adresse e-mail n'est pas vérifiée dans Keycloak. Contactez l'informatique.",
+  email_missing: "Votre compte Keycloak n'a pas d'adresse e-mail. Contactez l'informatique.",
   conflict:
-    "Ce compte Keycloak est déjà relié à un autre compte du chat. Contacte un administrateur.",
-  invalid_code: "La connexion a expiré, recommence.",
-  expired: "La connexion a expiré, recommence.",
+    "Ce compte Keycloak est déjà relié à un autre compte du chat. Contactez un administrateur.",
+  invalid_code: "La connexion a expiré, recommencez.",
+  expired: "La connexion a expiré, recommencez.",
 };
 
 // Message affiché pour un code d'erreur (sso_error du retour, ou erreur d'API).
@@ -39,12 +39,12 @@ export function ssoErrorMessage(code) {
   if (typeof code === "string" && Object.prototype.hasOwnProperty.call(SSO_ERRORS, code)) {
     return SSO_ERRORS[code];
   }
-  return "La connexion Keycloak a échoué. Réessaie.";
+  return "La connexion Keycloak a échoué. Réessayez.";
 }
 
 // Message pour l'échec d'une requête de la connexion (start, exchange).
 export function ssoRequestErrorMessage(err) {
-  return err?.network ? "Serveur injoignable. Réessaie." : ssoErrorMessage(err?.message);
+  return err?.network ? "Serveur injoignable. Réessayez." : ssoErrorMessage(err?.message);
 }
 
 // Ce que propose le serveur courant. Ancien serveur (404), serveur injoignable :

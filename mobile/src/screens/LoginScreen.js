@@ -303,7 +303,7 @@ export default function LoginScreen() {
       if (err?.message === "password_login_disabled") {
         // Coupé depuis le dernier affichage : on passe au seul bouton Keycloak.
         setSso({ enabled: true, passwordLogin: false });
-        setSsoError("La connexion par mot de passe est désactivée : utilise Keycloak.");
+        setSsoError("La connexion par mot de passe est désactivée : utilisez Keycloak.");
         return;
       }
       Alert.alert("Erreur", err.message || "Échec");
@@ -415,7 +415,7 @@ export default function LoginScreen() {
               {ssoWaiting && (
                 <View style={styles.ssoWaitingRow}>
                   <Text style={styles.ssoWaiting}>
-                    Connexion en cours dans ton navigateur…
+                    Connexion en cours dans votre navigateur…
                   </Text>
                   <TouchableOpacity onPress={cancelKeycloak} hitSlop={8}>
                     <Text style={styles.ssoCancel}>Annuler</Text>
