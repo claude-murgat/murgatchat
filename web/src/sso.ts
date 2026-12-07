@@ -57,18 +57,18 @@ export function ssoErrorMessage(code: string | null | undefined): string {
     case "cancelled":
       return "Connexion annulée.";
     case "disabled":
-      return "Ce compte est désactivé dans le chat. Contacte un administrateur.";
+      return "Ce compte est désactivé dans le chat. Contactez un administrateur.";
     case "email_unverified":
-      return "Ton adresse e-mail n'est pas vérifiée dans Keycloak. Contacte l'informatique.";
+      return "Votre adresse e-mail n'est pas vérifiée dans Keycloak. Contactez l'informatique.";
     case "email_missing":
-      return "Ton compte Keycloak n'a pas d'adresse e-mail. Contacte l'informatique.";
+      return "Votre compte Keycloak n'a pas d'adresse e-mail. Contactez l'informatique.";
     case "conflict":
-      return "Ce compte Keycloak est déjà relié à un autre compte du chat. Contacte un administrateur.";
+      return "Ce compte Keycloak est déjà relié à un autre compte du chat. Contactez un administrateur.";
     case "invalid_code":
     case "expired":
-      return "La connexion a expiré, recommence.";
+      return "La connexion a expiré, recommencez.";
     default:
-      return "La connexion Keycloak a échoué. Réessaie.";
+      return "La connexion Keycloak a échoué. Réessayez.";
   }
 }
 
@@ -320,7 +320,7 @@ export function useSsoLogin(
         const code = ssoErrorCode(e);
         setError(
           code === "no_server"
-            ? "Indique l'adresse du serveur (ex. https://chat.exemple.fr)."
+            ? "Indiquez l'adresse du serveur (ex. https://chat.exemple.fr)."
             : code === "sso_disabled"
               ? "La connexion Keycloak n'est pas activée sur ce serveur."
               : ssoErrorMessage(code)

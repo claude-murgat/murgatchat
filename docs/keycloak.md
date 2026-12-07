@@ -62,8 +62,8 @@ Même chose sur Android avec une appli malveillante qui revendiquerait le schém
 `com.charlesmurgat.chat`.
 
 C'est la raison de la page de confirmation : la victime voit « Connecter l'application
-Chat de bureau en tant que *son nom* ? » et l'avertissement « Tu n'as pas lancé cette
-connexion toi-même, à l'instant, depuis l'application ? Clique sur « Annuler » ». Le
+Chat de bureau en tant que *son nom* ? » et l'avertissement « Vous n'avez pas lancé cette
+connexion vous-même, à l'instant, depuis l'application ? Cliquez sur « Annuler » ». Le
 risque n'est pas nul pour autant (hameçonnage : quelqu'un qui clique « Connecter » sans
 lire). À rappeler aux utilisateurs du TSE : **ne jamais ouvrir un lien de connexion
 Keycloak reçu par message**, et ne cliquer « Connecter » que juste après avoir cliqué

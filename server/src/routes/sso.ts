@@ -536,8 +536,8 @@ function confirmPage(
 <p>Compte du chat : <strong>${escapeHtml(user.username)}</strong> (${escapeHtml(user.email)}).${
           at ? ` Connexion demandée à ${escapeHtml(at)}.` : ""
         }</p>
-<p class="warn">Tu n'as pas lancé cette connexion toi-même, à l'instant, depuis l'application ?
-Clique sur « Annuler » : quelqu'un essaie peut-être d'ouvrir une session à ta place.</p>
+<p class="warn">Vous n'avez pas lancé cette connexion vous-même, à l'instant, depuis l'application ?
+Cliquez sur « Annuler » : quelqu'un essaie peut-être d'ouvrir une session à votre place.</p>
 <form method="post" action="confirm">
 <input type="hidden" name="login" value="${escapeHtml(login.id)}">
 <input type="hidden" name="confirm" value="${escapeHtml(confirmToken)}">
@@ -599,7 +599,7 @@ function expiredPage(res: Response) {
     .send(
       htmlPage(
         "Connexion expirée",
-        "Ce lien de connexion a expiré. Recommence depuis l'application."
+        "Ce lien de connexion a expiré. Recommencez depuis l'application."
       )
     );
 }

@@ -84,7 +84,7 @@ export default function ProfileModal({
       if ((err as Error).message === "invalid_current_password") {
         setError("Mot de passe actuel incorrect.");
       } else if ((err as Error).message === "password_login_disabled") {
-        setError("La connexion par mot de passe est désactivée : connecte-toi avec Keycloak.");
+        setError("La connexion par mot de passe est désactivée : connectez-vous avec Keycloak.");
       } else {
         setError((err as Error).message || "Erreur");
       }

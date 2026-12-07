@@ -533,7 +533,7 @@ describe("GET /auth/sso/callback", () => {
     expect(unknown.headers["referrer-policy"]).toBe("no-referrer");
     expect(unknown.headers["cache-control"]).toBe("no-store");
     expect(unknown.headers.location).toBeUndefined();
-    expect(unknown.text).toContain("Ce lien de connexion a expiré. Recommence depuis l'application.");
+    expect(unknown.text).toContain("Ce lien de connexion a expiré. Recommencez depuis l'application.");
 
     await registerUser(app);
     idp.setUsers([kcUser("jo")]);
@@ -618,7 +618,7 @@ describe("GET /auth/sso/callback", () => {
     expect(page.text).not.toContain("<b>Kim");
     expect(page.text).toContain("kim@charlesmurgat.test");
     expect(page.text).toMatch(/Connexion demandée à \d\d:\d\d\./);
-    expect(page.text).toContain("Tu n'as pas lancé cette connexion toi-même");
+    expect(page.text).toContain("Vous n'avez pas lancé cette connexion vous-même");
     const form = confirmForm(page);
     expect(form.login).toBe(started.loginId);
     expect(form.confirm).toBeTruthy();

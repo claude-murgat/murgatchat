@@ -333,7 +333,7 @@ export default function Login({
       const message = (err instanceof Error ? err.message : "") || "Erreur";
       if (message === "password_login_disabled") {
         // Coupé par un admin depuis l'affichage de l'écran : on le relit.
-        setError("La connexion par mot de passe est désactivée : connecte-toi avec Keycloak.");
+        setError("La connexion par mot de passe est désactivée : connectez-vous avec Keycloak.");
         setSsoReloadKey((k) => k + 1);
       } else {
         setError(message);
@@ -448,7 +448,7 @@ export default function Login({
             <div className="space-y-2">
               {ssoLogin.phase === "waiting" ? (
                 <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 flex items-center gap-3">
-                  <span className="flex-1">Connexion en cours dans ton navigateur…</span>
+                  <span className="flex-1">Connexion en cours dans votre navigateur…</span>
                   <button
                     type="button"
                     onClick={ssoLogin.cancel}

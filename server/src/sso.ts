@@ -359,7 +359,7 @@ async function serviceAccountToken(cfg: KeycloakConfig, force: boolean): Promise
   if (!res.ok || !token) {
     throw new DirectoryError(
       `Keycloak refuse le compte de service du client « ${cfg.clientId} » (HTTP ${res.status}). ` +
-        "Vérifie que « Service accounts » est activé sur le client et son secret."
+        "Vérifiez que « Service accounts » est activé sur le client et son secret."
     );
   }
   const ttl = typeof res.body.expires_in === "number" ? res.body.expires_in : 60;

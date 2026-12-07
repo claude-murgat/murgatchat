@@ -2367,7 +2367,7 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      dans `sessionStorage` (`chat_sso_pending`) et l'adresse est nettoyée au retour. Erreurs
      en français (connexion annulée, e-mail non vérifié, compte désactivé, conflit…).
 202. **App de bureau** — la connexion s'ouvre dans le navigateur du poste ; l'app attend
-     « Connexion en cours dans ton navigateur… » (bouton « Annuler ») et reçoit le retour sur
+     « Connexion en cours dans votre navigateur… » (bouton « Annuler ») et reçoit le retour sur
      une page locale `http://127.0.0.1:<port>/sso` ouverte le temps de la connexion (10 min au
      plus), puis revient au premier plan. Avant de renvoyer vers l'app, le serveur demande
      de confirmer dans le navigateur : « Connecter l'application Chat de bureau en tant que
@@ -2378,7 +2378,7 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      `sso:callback`).
 203. **Bandeau « Le chat passe à la connexion Keycloak »** — pour un compte pas encore relié
      ou connecté par mot de passe : « Relier mon compte Keycloak », « Pas de compte Keycloak ?
-     Demande-le à l'informatique. » ; masquable 7 jours.
+     Demandez-le à l'informatique. » ; masquable 7 jours.
 204. **Onglet « Keycloak » de l'administration** — chaque compte du chat face à l'annuaire
      Keycloak (relié, dans Keycloak mais pas encore relié, e-mail non vérifié, désactivé dans
      Keycloak, absent), filtre « À traiter », « Actualiser », « Exporter les absents (CSV) »

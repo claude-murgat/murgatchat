@@ -177,15 +177,15 @@ pub fn escape_html(s: &str) -> String {
 pub fn error_message(code: &str) -> &'static str {
     match code {
         "cancelled" => "Connexion annulée.",
-        "disabled" => "Ce compte est désactivé dans le chat. Contacte un administrateur.",
+        "disabled" => "Ce compte est désactivé dans le chat. Contactez un administrateur.",
         "email_unverified" => {
-            "Ton adresse e-mail n'est pas vérifiée dans Keycloak. Contacte l'informatique."
+            "Votre adresse e-mail n'est pas vérifiée dans Keycloak. Contactez l'informatique."
         }
-        "email_missing" => "Ton compte Keycloak n'a pas d'adresse e-mail. Contacte l'informatique.",
+        "email_missing" => "Votre compte Keycloak n'a pas d'adresse e-mail. Contactez l'informatique.",
         "conflict" => {
-            "Ce compte Keycloak est déjà relié à un autre compte du chat. Contacte un administrateur."
+            "Ce compte Keycloak est déjà relié à un autre compte du chat. Contactez un administrateur."
         }
-        _ => "La connexion Keycloak a échoué. Réessaie.",
+        _ => "La connexion Keycloak a échoué. Réessayez.",
     }
 }
 
@@ -257,7 +257,7 @@ pub fn handle_request(raw: &[u8], expected_login: Option<&str>) -> (Vec<u8>, Opt
             simple(
                 "400 Bad Request",
                 "Connexion inconnue",
-                "Ce retour ne correspond à aucune connexion en cours dans Chat. Recommence depuis l'application.",
+                "Ce retour ne correspond à aucune connexion en cours dans Chat. Recommencez depuis l'application.",
             ),
             None,
         );
@@ -265,12 +265,12 @@ pub fn handle_request(raw: &[u8], expected_login: Option<&str>) -> (Vec<u8>, Opt
     let page = match (&cb.error, &cb.code) {
         (None, Some(_)) => html_page(
             "Connexion réussie",
-            "Connexion réussie. Tu peux fermer cet onglet et revenir dans Chat.",
+            "Connexion réussie. Vous pouvez fermer cet onglet et revenir dans Chat.",
         ),
         (error, _) => html_page(
             "Connexion impossible",
             &format!(
-                "{} Tu peux fermer cet onglet et revenir dans Chat.",
+                "{} Vous pouvez fermer cet onglet et revenir dans Chat.",
                 error_message(error.as_deref().unwrap_or(""))
             ),
         ),
@@ -475,7 +475,7 @@ mod tests {
         let (resp, cb) =
             handle_request(b"GET /sso?sso_login=L&sso_code=C HTTP/1.1\r\nHost: x\r\n\r\n", Some("L"));
         assert!(resp.starts_with(b"HTTP/1.1 200 OK\r\n"));
-        assert!(body_of(&resp).contains("Connexion réussie. Tu peux fermer cet onglet et revenir dans Chat."));
+        assert!(body_of(&resp).contains("Connexion réussie. Vous pouvez fermer cet onglet et revenir dans Chat."));
         assert_eq!(cb, Some(Callback { login: Some("L".into()), code: Some("C".into()), error: None }));
 
         let (resp, cb) =

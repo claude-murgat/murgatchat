@@ -162,7 +162,7 @@ test("un compte à mot de passe est relié par son e-mail : historique gardé, b
   // Le bandeau invite à relier le compte.
   const banner = page.getByText("Le chat passe à la connexion Keycloak.");
   await expect(banner).toBeVisible();
-  await expect(page.getByText("Pas de compte Keycloak ? Demande-le à l'informatique.")).toBeVisible();
+  await expect(page.getByText("Pas de compte Keycloak ? Demandez-le à l'informatique.")).toBeVisible();
   await page.getByRole("button", { name: "Relier mon compte Keycloak" }).click();
   await page.getByTestId("fake-oidc-user-patronne").click();
 
@@ -435,7 +435,7 @@ async function systemBrowser(browser, authorizeUrl, username, expectedName) {
         name: `Connecter l'application Chat de bureau en tant que ${expectedName} ?`,
       })
     ).toBeVisible();
-    await expect(page.getByText("Tu n'as pas lancé cette connexion toi-même")).toBeVisible();
+    await expect(page.getByText("Vous n'avez pas lancé cette connexion vous-même")).toBeVisible();
     await page.getByRole("button", { name: "Connecter" }).click();
     return new URL((await reached).url());
   } finally {
@@ -458,22 +458,22 @@ test("app de bureau : connexion dans le navigateur du système, retour par 127.0
 
   // « Annuler » pendant l'attente arrête l'écoute locale.
   await keycloakButton(page).click();
-  await expect(page.getByText("Connexion en cours dans ton navigateur…")).toBeVisible();
+  await expect(page.getByText("Connexion en cours dans votre navigateur…")).toBeVisible();
   await page.getByRole("button", { name: "Annuler" }).click();
   await expect(keycloakButton(page)).toBeVisible();
   await expect.poll(async () => (await callsTo(page, "sso_loopback_cancel")).length).toBe(1);
 
   // Retour d'une autre connexion (autre session du TSE sur le même port) : refusé.
   await keycloakButton(page).click();
-  await expect(page.getByText("Connexion en cours dans ton navigateur…")).toBeVisible();
+  await expect(page.getByText("Connexion en cours dans votre navigateur…")).toBeVisible();
   await page.evaluate(() =>
     window.__emit("sso:callback", { login: "pas-la-mienne", code: "x", error: null })
   );
-  await expect(page.getByText("La connexion Keycloak a échoué. Réessaie.")).toBeVisible();
+  await expect(page.getByText("La connexion Keycloak a échoué. Réessayez.")).toBeVisible();
 
   // La vraie connexion.
   await keycloakButton(page).click();
-  await expect(page.getByText("Connexion en cours dans ton navigateur…")).toBeVisible();
+  await expect(page.getByText("Connexion en cours dans votre navigateur…")).toBeVisible();
   const opened = await callsTo(page, "plugin:opener|open_url");
   expect(opened).toHaveLength(3);
   const authorizeUrl = opened[2].url;

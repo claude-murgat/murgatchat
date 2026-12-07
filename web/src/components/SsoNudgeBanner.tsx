@@ -65,12 +65,12 @@ export default function SsoNudgeBanner({ user, initialError, onSession }: SsoNud
       <div className="min-w-0 flex-1">
         <span className="font-semibold">Le chat passe à la connexion Keycloak.</span>{" "}
         <span className="text-xs opacity-80">
-          Pas de compte Keycloak ? Demande-le à l'informatique.
+          Pas de compte Keycloak ? Demandez-le à l'informatique.
         </span>
       </div>
       {sso.phase === "waiting" ? (
         <div className="flex items-center gap-2">
-          <span>Connexion en cours dans ton navigateur…</span>
+          <span>Connexion en cours dans votre navigateur…</span>
           <button
             onClick={sso.cancel}
             className="px-3 py-1 rounded-md border border-amber-400 hover:bg-amber-200"
