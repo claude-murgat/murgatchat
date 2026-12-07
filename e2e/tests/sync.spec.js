@@ -347,3 +347,155 @@ test("un simple clic sur une autre conversation bascule l'affichage (#341)", asy
   await expect(chat(page).getByText("ligne-privee")).toBeVisible();
   await expect(chat(page).getByText("ligne-general")).toHaveCount(0);
 });
+
+// ── Conversation bloquée sur « Chargement… » (app de bureau, réveil, TSE) ──
+//
+// Une connexion morte (réveil de veille, changement de réseau, session TSE
+// reprise) laissait la requête du fil pendante pour toujours : ni délai, ni
+// nouvel essai, et sur l'app de bureau rien ne relançait le chargement au
+// retour de la fenêtre. Seul un changement de conversation ramenait le fil.
+
+// Faux runtime Tauri (même modèle que notifications.spec.js) : la fenêtre
+// native, et les évènements `tauri://focus` / `tauri://blur` qu'elle émet.
+function fakeTauri() {
+  const callbacks = new Map();
+  const listeners = new Map();
+  let next = 1;
+  const win = { visible: true, focused: true, minimized: false };
+  window.__win = win;
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+    transformCallback(cb) {
+      callbacks.set(next, cb);
+      return next++;
+    },
+    unregisterCallback: (id) => callbacks.delete(id),
+    convertFileSrc: (p) => p,
+    async invoke(cmd, args) {
+      switch (cmd) {
+        case "plugin:window|is_visible":
+          return win.visible;
+        case "plugin:window|is_minimized":
+          return win.minimized;
+        case "plugin:window|is_focused":
+          return win.focused;
+        case "plugin:event|listen":
+          listeners.set(args.event, [...(listeners.get(args.event) || []), args.handler]);
+          return args.handler;
+        case "plugin:notification|is_permission_granted":
+          return true;
+        case "plugin:image|new":
+          return 7;
+        default:
+          return null;
+      }
+    },
+  };
+  window.__emit = (event, payload) => {
+    for (const id of listeners.get(event) || []) callbacks.get(id)?.({ event, id: 0, payload });
+  };
+}
+
+// La fenêtre passe dans le tray, puis en revient (le webview ne voit pas de
+// `focus` : seul `tauri://focus` le dit).
+const hideWindow = (page) =>
+  page.evaluate(() => {
+    Object.assign(window.__win, { visible: false, focused: false });
+    window.__emit("tauri://blur");
+  });
+const restoreWindow = (page) =>
+  page.evaluate(() => {
+    Object.assign(window.__win, { visible: true, focused: true });
+    window.__emit("tauri://focus");
+  });
+
+// Le fil d'une conversation ne répond pas (connexion morte) tant que `stalled()`
+// est vrai ; ensuite les requêtes passent normalement.
+async function stallMessages(page, channelId, stalled) {
+  await page.route(`**/channels/${channelId}/messages`, (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    if (stalled()) return; // jamais de réponse
+    return route.continue();
+  });
+}
+
+test("un chargement sans réponse finit en erreur, puis la conversation se rétablit toute seule", async ({
+  browser,
+  request,
+}) => {
+  const { admin, priv, general } = await setup(request);
+  const page = await openAs(browser, admin);
+  await openChannel(page, "Général");
+  await send(page, "Général", "deja-dans-general");
+  await openChannel(page, priv.name);
+
+  await page.clock.install();
+  let stalled = true;
+  await stallMessages(page, general.id, () => stalled);
+  await openChannel(page, "Général");
+  await expect(chat(page).getByText("Chargement…")).toBeVisible();
+
+  // Au-delà du délai (25 s pour le fil) : une erreur, plus « Chargement… ».
+  await page.clock.runFor(26_000);
+  await expect(chat(page).getByText(/Impossible de charger les messages/)).toBeVisible();
+
+  // Le réseau revient : le nouvel essai automatique (2 s) ramène le fil, sans clic.
+  stalled = false;
+  await page.clock.runFor(2_500);
+  await expect(chat(page).getByText("deja-dans-general")).toBeVisible();
+  await expect(chat(page).getByText(/Impossible de charger les messages/)).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("app de bureau : au retour de la fenêtre, une conversation restée en chargement s'affiche", async ({
+  browser,
+  request,
+}) => {
+  const { admin, priv } = await setup(request);
+  const page = await openAs(browser, admin, (p) => p.addInitScript(fakeTauri));
+  await openChannel(page, priv.name);
+  await send(page, priv.name, "dans-le-prive");
+  await openChannel(page, "Général");
+
+  // La première requête du fil reste en plan (réveil de veille).
+  let calls = 0;
+  await stallMessages(page, priv.id, () => ++calls === 1);
+  await openChannel(page, priv.name);
+  await expect(chat(page).getByText("Chargement…")).toBeVisible();
+
+  // Retour depuis le tray : le fil se charge, sans changer de conversation.
+  await hideWindow(page);
+  await restoreWindow(page);
+  await expect(chat(page).getByText("dans-le-prive")).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("activer « Ne pas déranger » pendant une coupure ne vide pas le fil affiché", async ({
+  browser,
+  request,
+}) => {
+  const { admin, general } = await setup(request);
+  let socket;
+  const page = await openAs(browser, admin, async (p) => {
+    socket = await controllableSocket(p);
+  });
+  await openChannel(page, "Général");
+  await send(page, "Général", "fil-affiche");
+
+  // Socket coupé (réveil), et plus aucune réponse du fil : un rechargement
+  // déclenché maintenant laisserait la conversation sur « Chargement… ».
+  await socket.cut();
+  await stallMessages(page, general.id, () => true);
+
+  // `setUser` (profil, ne pas déranger…) ne recrée plus le socket ni le fil.
+  await page.getByRole("button", { name: /▾/ }).first().click();
+  await page.getByRole("button", { name: "Activer Ne pas déranger" }).click();
+  await page.getByRole("button", { name: "30 minutes" }).click();
+  await expect(page.getByText(/Ne pas déranger · jusqu'à/)).toBeVisible();
+  await page.waitForTimeout(1_000);
+  await expect(chat(page).getByText("fil-affiche")).toBeVisible();
+  await expect(chat(page).getByText("Chargement…")).toHaveCount(0);
+
+  await socket.restore();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});

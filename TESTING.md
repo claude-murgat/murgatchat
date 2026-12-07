@@ -187,6 +187,13 @@ comme le serveur : un message déjà lu ailleurs n'est pas affiché, les notific
 fermées, l'app ferme celles d'une conversation qu'on ouvre. Il tourne sur le **Chromium
 complet** (`channel: "chromium"`) : `chromium-headless-shell`, le headless par défaut de
 Playwright, refuse la permission de notification.
+`sync.spec.js` (fin) : conversation bloquée sur « Chargement… » — un fil qui ne répond pas
+(requête retenue sans réponse, horloge avancée par `page.clock`) finit en « Impossible de
+charger… » au bout de 25 s, puis s'affiche tout seul au nouvel essai dès que le réseau revient ;
+sur l'app de bureau (faux `__TAURI_INTERNALS__`), un fil resté en plan se charge au retour de
+la fenêtre depuis le tray, sans changer de conversation ; « Ne pas déranger » activé pendant
+une coupure du socket ne vide plus le fil affiché. Les trois échouent sur le code d'avant le
+correctif.
 `notifications.spec.js` : même technique pour le service worker (un push récent ne passe pas
 par l'attente de l'API, un push retenu si ; rien pour la conversation ouverte au premier plan ;
 une seule alerte quand un message arrive par le socket et par le push) ; pour Windows, un faux

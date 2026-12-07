@@ -361,8 +361,13 @@ export default function App() {
     };
   }, [user]);
 
+  // Ne dépend que de l'IDENTIFIANT de l'utilisateur : un `setUser` (ne pas
+  // déranger, profil, préférences) ne doit pas recréer le socket. Un nouveau
+  // socket relance l'effet de chargement de ChannelView, qui vide le fil ; si
+  // la requête qui suit reste en plan (réveil de veille), la conversation
+  // restait sur « Chargement… ».
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     const token = getToken();
     // `!` : cet effet ne tourne qu'une fois l'utilisateur authentifié — le jeton
     // est donc présent, là où getSocket() attend une chaîne.
@@ -402,7 +407,7 @@ export default function App() {
       setChannels((prev) =>
         prev.map((c) => {
           if (c.id !== msg.channelId) return c;
-          const fromMe = msg.author?.id === user.id;
+          const fromMe = msg.author?.id === userId;
           let unread = c.unread;
           if (onScreen) unread = false;
           else if (!fromMe) unread = true;
@@ -426,7 +431,7 @@ export default function App() {
       );
       // Ajouté par quelqu'un d'autre : on le dit, plutôt qu'un salon qui
       // apparaît sans explication.
-      if (addedBy && addedBy.id !== user.id) {
+      if (addedBy && addedBy.id !== userId) {
         setToast({
           title: `${addedBy.displayName} vous a ajouté`,
           body: created.name || "à un groupe",
@@ -468,7 +473,7 @@ export default function App() {
       setActiveChannelId((curr) => (curr === channelId ? null : curr));
       setDetails((curr) => (curr?.channelId === channelId ? null : curr));
       // Retiré par un autre membre : la conversation ne disparaît pas sans un mot.
-      if (reason === "removed" && by && by.id !== user.id) {
+      if (reason === "removed" && by && by.id !== userId) {
         setToast({
           title: `${by.displayName} vous a retiré du groupe`,
           body: channelName || "",
@@ -590,7 +595,7 @@ export default function App() {
       s.off("channel:read", onRead);
       s.off("channel:unread", onUnread);
     };
-  }, [user, onChannelsListed]);
+  }, [userId, onChannelsListed]);
 
   useEffect(() => {
     if (!user) return;
@@ -738,12 +743,23 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === "visible") resync();
     };
+    // Appli de bureau : le retour de la fenêtre (tray, veille, clic sur une
+    // notification) n'arrive que par `desktop:presence`, jamais par
+    // `visibilitychange`.
+    const onPresence = (e: Event) => {
+      const back = (e as CustomEvent<{ visible?: boolean; focused?: boolean }>).detail;
+      if (back?.visible && back.focused) resync();
+    };
     socket.on("connect", resync);
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("desktop:presence", onPresence);
+    window.addEventListener("online", resync);
     return () => {
       cancelled = true;
       socket.off("connect", resync);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("desktop:presence", onPresence);
+      window.removeEventListener("online", resync);
     };
   }, [socket, onChannelsListed]);
 
