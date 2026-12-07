@@ -6,6 +6,8 @@
 #   docker compose -f docker-compose.e2e.yml up -d --build
 #   E2E_BASE_URL=http://localhost:5174 npm --prefix e2e test
 #   docker compose -f docker-compose.e2e.yml down -v
+#
+# Ports : db 5435, api 4001, web 5174, faux Keycloak 9001.
 services:
   db-e2e:
     image: postgres:16-alpine
@@ -33,6 +35,8 @@ services:
     depends_on:
       db-e2e:
         condition: service_healthy
+      oidc-e2e:
+        condition: service_healthy
     environment:
       DATABASE_URL: postgresql://e2e:e2e@db-e2e:5432/e2e?schema=public
       JWT_SECRET: e2e-secret
@@ -43,8 +47,42 @@ services:
       # Enables the POST /test/reset endpoint so each e2e spec starts from a
       # virgin DB (avoids contending for the one-time admin bootstrap).
       E2E_TEST_MODE: "1"
+      # Connexion Keycloak face au faux Keycloak (oidc-e2e) : le navigateur le
+      # voit sur localhost:9001, le serveur par le réseau de la stack. Connexion
+      # par mot de passe active par défaut : les autres specs gardent le formulaire.
+      APP_URL: http://localhost:5174
+      KEYCLOAK_URL: http://localhost:9001
+      KEYCLOAK_INTERNAL_URL: http://oidc-e2e:9001
+      KEYCLOAK_REALM: charlesmurgat
+      KEYCLOAK_CLIENT_ID: murgatchat
+      KEYCLOAK_CLIENT_SECRET: e2e-oidc-secret
+      KEYCLOAK_REDIRECT_URI: http://localhost:4001/auth/sso/callback
     ports:
       - "4001:4000"
+
+  # Faux Keycloak (tools/fake-oidc/fake-oidc.mjs, sans dépendance) : l'image
+  # node telle quelle et le script en lecture seule, rien à construire (la CI
+  # lance la stack avec `up --no-build`). Les specs choisissent leurs comptes
+  # Keycloak (POST /__fake/users). L'émetteur des jetons (ISSUER_BASE) est
+  # l'adresse vue par le navigateur, celle de KEYCLOAK_URL.
+  oidc-e2e:
+    image: node:24-alpine
+    command: ["node", "/fake-oidc/fake-oidc.mjs"]
+    volumes:
+      - ./tools/fake-oidc:/fake-oidc:ro
+    environment:
+      PORT: "9001"
+      ISSUER_BASE: http://localhost:9001
+      REALM: charlesmurgat
+      CLIENT_ID: murgatchat
+      CLIENT_SECRET: e2e-oidc-secret
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9001/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
   web-e2e:
     image: murgatchat-e2e-web:local

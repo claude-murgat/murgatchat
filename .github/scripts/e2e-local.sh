@@ -28,7 +28,8 @@ trap '"${COMPOSE[@]}" down -v >/dev/null 2>&1' EXIT
 
 ready=""
 for _ in $(seq 1 60); do
-  if curl -sf http://localhost:4001/health >/dev/null && curl -sf http://localhost:5174 >/dev/null; then
+  if curl -sf http://localhost:4001/health >/dev/null && curl -sf http://localhost:5174 >/dev/null \
+    && curl -sf http://localhost:9001/health >/dev/null; then
     ready=1
     break
   fi
