@@ -2369,9 +2369,13 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
 202. **App de bureau** — la connexion s'ouvre dans le navigateur du poste ; l'app attend
      « Connexion en cours dans ton navigateur… » (bouton « Annuler ») et reçoit le retour sur
      une page locale `http://127.0.0.1:<port>/sso` ouverte le temps de la connexion (10 min au
-     plus), puis revient au premier plan. Rust : `sso_loopback.rs` (bibliothèque standard
-     seule, testée avec `rustc --test`) et `sso.rs` (commandes `sso_loopback_start` /
-     `sso_loopback_cancel`, évènement `sso:callback`).
+     plus), puis revient au premier plan. Avant de renvoyer vers l'app, le serveur demande
+     de confirmer dans le navigateur : « Connecter l'application Chat de bureau en tant que
+     … ? » (parade à une connexion lancée par un autre utilisateur du TSE). Rust :
+     `sso_loopback.rs` (bibliothèque standard seule, testée avec `rustc --test` ; n'accepte
+     que le retour de la connexion attendue, 5 s au plus par requête) et `sso.rs` (commandes
+     `sso_loopback_start` / `sso_loopback_expect` / `sso_loopback_cancel`, évènement
+     `sso:callback`).
 203. **Bandeau « Le chat passe à la connexion Keycloak »** — pour un compte pas encore relié
      ou connecté par mot de passe : « Relier mon compte Keycloak », « Pas de compte Keycloak ?
      Demande-le à l'informatique. » ; masquable 7 jours.
@@ -2383,7 +2387,7 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      l'APK). Badge « Keycloak » dans la liste des utilisateurs ; le profil ne propose plus de
      changer un mot de passe inexistant ou inutilisable.
 205. **e2e et docs** — service `oidc-e2e` (faux Keycloak, port 9001) dans
-     `docker-compose.e2e.yml`, attendu par la CI ; `e2e/tests/sso.spec.js` (6 parcours, dont
+     `docker-compose.e2e.yml`, attendu par la CI ; `e2e/tests/sso.spec.js` (7 parcours, dont
      l'app de bureau avec un faux `__TAURI_INTERNALS__`). [docs/keycloak.md](docs/keycloak.md) :
      fiche pour l'administrateur Keycloak, variables de prod et déroulé de la bascule.
      **À vérifier à la main** : la page locale de l'app de bureau sous Windows (dont le TSE)

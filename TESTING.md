@@ -135,9 +135,12 @@ npm test -- test/http/auth.test.js   # un fichier
 - `test/http/sso.test.js` — connexion Keycloak contre un faux Keycloak lancé dans le
   processus des tests ([`tools/fake-oidc/fake-oidc.mjs`](tools/fake-oidc/fake-oidc.mjs),
   sans dépendance) : config, liste blanche de `returnTo`, création / liaison / conflit /
-  compte désactivé / e-mail non vérifié, rôle d'admin, jetons altérés, échange à usage
-  unique, annuaire, bascule du mot de passe, dernière connexion, suppression d'un compte.
-  `test/unit/sso.test.js` : rôles d'admin, `returnTo`, identifiants.
+  compte désactivé / e-mail non vérifié, rôle d'admin, nom du bot jamais donné, jetons
+  altérés, page de confirmation de l'app de bureau et d'Android (aucun code avant
+  « Connecter », « Annuler », double envoi), échange à usage unique, annuaire (dont un
+  compte relié dont le compte Keycloak a été supprimé), bascule du mot de passe, dernière
+  connexion, suppression d'un compte. `test/unit/sso.test.js` : configuration (valeur
+  `# commentaire` d'un `.env` ignorée), rôles d'admin, `returnTo`, identifiants.
 
 > Note : le handler de connexion Socket.IO enregistre ses écouteurs après un
 > `await` ; un client qui émet immédiatement après `connect` peut perdre des
@@ -206,10 +209,13 @@ nettoyée, rien dans `sessionStorage`) ; un compte à mot de passe voit le bande
 passe à la connexion Keycloak », le relie et garde son historique ; un rôle `admin-apps` donne
 l'admin ; onglet « Keycloak » de l'administration (statuts, « À traiter », export CSV des
 absents, annuaire indisponible) ; « Annuler » chez Keycloak → « Connexion annulée. » ;
+retour arrière depuis la page Keycloak, page restaurée du cache arrière/avant (rejoué :
+Playwright coupe ce cache) → l'écran de connexion est de nouveau utilisable ;
 connexion par mot de passe coupée depuis l'administration (confirmation, plus de changement
 de mot de passe, écran réduit au bouton Keycloak, `403` côté API) ; app de bureau avec un faux
 `__TAURI_INTERNALS__` (« Annuler » ferme la page de retour locale, un retour d'une autre
-connexion est refusé, un code volé sans le secret ne vaut rien). **À vérifier à la main** :
+connexion est refusé, page de confirmation du serveur dans un second navigateur puis renvoi
+vers `127.0.0.1`, un code volé sans le secret ne vaut rien). **À vérifier à la main** :
 le vrai navigateur système et la page `127.0.0.1` de l'app de bureau sous Windows et Linux,
 le retour `com.charlesmurgat.chat://sso` de l'APK.
 `notifications.spec.js` : même technique pour le service worker (un push récent ne passe pas
@@ -243,7 +249,8 @@ Rapport HTML : `npm --prefix e2e run report`.
 La page locale qui reçoit le retour de Keycloak dans l'app de bureau
 ([`web/src-tauri/src/sso_loopback.rs`](web/src-tauri/src/sso_loopback.rs)) n'utilise que la
 bibliothèque standard : ses tests (analyse de la requête, décodage, pages, refus des autres
-requêtes, plafond de taille, attente avec arrêt et échéance) tournent sans compiler l'app.
+requêtes et des retours d'une autre connexion, plafond de taille et de durée d'une requête,
+client lent, attente avec arrêt et échéance) tournent sans compiler l'app.
 ```bash
 docker run --rm -v "$PWD/web/src-tauri/src:/s" -w /s rust:1-slim \
   sh -c 'rustc --edition 2021 --test sso_loopback.rs -o /tmp/t && /tmp/t'

@@ -340,7 +340,8 @@ l'administrateur Keycloak, valeurs de prod et déroulé de la bascule dans
 | GET     | `/auth/me`                         | utilisateur courant                          |
 | GET     | `/auth/sso/config`                 | `{ enabled, passwordLogin }` : ce qu'affiche l'écran de connexion (public) |
 | POST    | `/auth/sso/start`                  | `{ returnTo, client }` → `{ url, loginId, secret }` : démarre une connexion Keycloak (public) |
-| GET     | `/auth/sso/callback`               | retour du navigateur depuis Keycloak, renvoie vers `returnTo` avec `sso_login` + `sso_code` (ou `sso_error`) |
+| GET     | `/auth/sso/callback`               | retour du navigateur depuis Keycloak, renvoie vers `returnTo` avec `sso_login` + `sso_code` (ou `sso_error`) ; app de bureau et APK : page « Connecter l'application … ? » d'abord |
+| POST    | `/auth/sso/confirm`                | formulaire de cette page : « Connecter » → renvoi vers l'app avec le code, « Annuler » → `sso_error=cancelled` |
 | POST    | `/auth/sso/exchange`               | `{ loginId, code, secret }` → `{ token, user }` (public, usage unique) |
 | GET     | `/auth/sso/directory?refresh=1`    | chaque compte du chat face à l'annuaire Keycloak (admin) |
 | PUT     | `/auth/sso/settings`               | `{ passwordLogin }` : couper / rétablir la connexion par mot de passe (admin) |

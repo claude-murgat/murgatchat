@@ -331,11 +331,48 @@ test("connexion par mot de passe coupée : seul le bouton Keycloak reste", async
   expect(config).toEqual({ enabled: true, passwordLogin: false });
 });
 
+// Retour arrière depuis la page Keycloak (elle n'a pas de bouton « Annuler ») :
+// le navigateur peut restaurer la page de connexion depuis son cache arrière/avant
+// (bfcache), état React compris, et signale alors `pageshow` avec `persisted`.
+// Playwright coupe ce cache dans tous ses navigateurs : on rejoue ce qu'il
+// produit. La navigation vers Keycloak est annulée (réponse 204 : la page reste
+// en place, figée « en cours » comme le cache l'aurait gardée), puis l'évènement.
+test("retour arrière depuis Keycloak (page restaurée du cache) : l'écran de connexion est de nouveau utilisable", async ({
+  page,
+  request,
+}) => {
+  await passwordAccount(request, "Patronne E2E");
+  await setKeycloakUsers(request, [{ sub: "kc-bob", username: "bob", email: "bob@e2e.local" }]);
+  const isAuthorize = (url) => url.pathname.endsWith("/protocol/openid-connect/auth");
+  await page.route(isAuthorize, (route) => route.fulfill({ status: 204 }));
+  await page.goto("/");
+  const passwordSubmit = page.getByRole("button", { name: "Se connecter", exact: true });
+  await expect(passwordSubmit).toBeEnabled();
+
+  const leaving = page.waitForRequest((r) => isAuthorize(new URL(r.url())));
+  await keycloakButton(page).click();
+  await leaving;
+  // L'état où la page revient du cache : tout est désactivé.
+  await expect(passwordSubmit).toBeDisabled();
+  await expect(keycloakButton(page)).toHaveCount(0); // « … »
+
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+  );
+  await expect(keycloakButton(page)).toBeEnabled();
+  await expect(passwordSubmit).toBeEnabled();
+  // Et la connexion repart.
+  await page.unroute(isAuthorize);
+  await loginWithKeycloak(page, "bob");
+  await expect(page.getByPlaceholder("Message dans #Général")).toBeVisible();
+});
+
 // ── App de bureau : faux runtime Tauri (même modèle que sync.spec.js) ──────
 //
-// Les commandes Rust sso_loopback_start / sso_loopback_cancel et l'évènement
-// `sso:callback` sont simulés : le test joue le navigateur du système en
-// suivant lui-même les redirections jusqu'à l'adresse 127.0.0.1 de l'app.
+// Les commandes Rust sso_loopback_start / sso_loopback_expect /
+// sso_loopback_cancel et l'évènement `sso:callback` sont simulés ; une autre
+// page joue le navigateur du système : Keycloak, page de confirmation du
+// serveur, puis l'adresse 127.0.0.1 de l'app, interceptée.
 function fakeTauri() {
   const callbacks = new Map();
   const listeners = new Map();
@@ -380,18 +417,30 @@ function fakeTauri() {
 const callsTo = (page, cmd) =>
   page.evaluate((c) => window.__calls.filter((x) => x.cmd === c).map((x) => x.args), cmd);
 
-// Le navigateur du système : page Keycloak (compte choisi par login_hint), puis
-// retour sur le serveur, qui renvoie vers l'adresse locale de l'app.
-async function systemBrowser(request, authorizeUrl, username) {
-  const url = new URL(authorizeUrl.replace("localhost", "127.0.0.1"));
-  url.searchParams.set("login_hint", username);
-  const kc = await request.get(url.href, { maxRedirects: 0 });
-  expect(kc.status()).toBe(302);
-  const callback = await request.get(kc.headers().location.replace("localhost", "127.0.0.1"), {
-    maxRedirects: 0,
-  });
-  expect(callback.status()).toBe(302);
-  return new URL(callback.headers().location);
+// Le navigateur du système : page Keycloak (compte choisi par login_hint), retour
+// sur le serveur, qui demande de confirmer la connexion de l'app, puis renvoie
+// vers l'adresse locale de l'app (personne n'y écoute ici : rend l'adresse
+// demandée par le navigateur).
+async function systemBrowser(browser, authorizeUrl, username, expectedName) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const reached = page.waitForRequest((r) => r.url().startsWith("http://127.0.0.1:54321/"));
+    const url = new URL(authorizeUrl);
+    url.searchParams.set("login_hint", username);
+    await page.goto(url.href);
+    // Qui se connecte, à quelle app : à confirmer.
+    await expect(
+      page.getByRole("heading", {
+        name: `Connecter l'application Chat de bureau en tant que ${expectedName} ?`,
+      })
+    ).toBeVisible();
+    await expect(page.getByText("Tu n'as pas lancé cette connexion toi-même")).toBeVisible();
+    await page.getByRole("button", { name: "Connecter" }).click();
+    return new URL((await reached).url());
+  } finally {
+    await context.close();
+  }
 }
 
 test("app de bureau : connexion dans le navigateur du système, retour par 127.0.0.1", async ({
@@ -432,12 +481,15 @@ test("app de bureau : connexion dans le navigateur du système, retour par 127.0
     `${API_URL}/auth/sso/callback`
   );
 
-  const back = await systemBrowser(request, authorizeUrl, "alice");
+  const back = await systemBrowser(browser, authorizeUrl, "alice", "Alice");
   expect(`${back.origin}${back.pathname}`).toBe("http://127.0.0.1:54321/sso");
   const login = back.searchParams.get("sso_login");
   const code = back.searchParams.get("sso_code");
   expect(login).toBeTruthy();
   expect(code).toBeTruthy();
+  // Le mini serveur local a su, avant l'ouverture du navigateur, quelle
+  // connexion attendre.
+  expect((await callsTo(page, "sso_loopback_expect")).at(-1)).toEqual({ login });
   // Sans le secret gardé par l'app, le code ne vaut rien.
   const stolen = await request.post(`${API}/auth/sso/exchange`, {
     data: { loginId: login, code, secret: "devine" },

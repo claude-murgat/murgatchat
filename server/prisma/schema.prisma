@@ -399,6 +399,10 @@ model SsoLogin {
   client       String // "web" | "desktop" | "android"
   secretHash   String
   codeHash     String?   @unique
+  // App de bureau et Android : empreinte du jeton de la page « Connecter
+  // l'application … ? » montrée après Keycloak ; le code de résultat n'est émis
+  // qu'une fois la connexion confirmée sur cette page.
+  confirmHash  String?
   userId       String?
   // Raison d'un échec renvoyée au client (sso_error) : plus d'échange possible.
   error        String?

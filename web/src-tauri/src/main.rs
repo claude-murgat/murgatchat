@@ -310,6 +310,7 @@ fn main() {
             clear_desktop_notifications,
             can_self_update,
             sso::sso_loopback_start,
+            sso::sso_loopback_expect,
             sso::sso_loopback_cancel
         ])
         .setup(|app| {

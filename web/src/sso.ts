@@ -7,8 +7,10 @@
 //   - web/PWA : la page part chez Keycloak et revient sur elle-même avec
 //     `sso_login` + `sso_code` (ou `sso_error`) dans l'adresse ; le secret
 //     attend dans sessionStorage (clé chat_sso_pending) ;
-//   - app de bureau (Tauri) : le navigateur du système fait la connexion et
-//     revient sur un mini serveur local http://127.0.0.1:<port>/sso
+//   - app de bureau (Tauri) : le navigateur du système fait la connexion (puis
+//     la confirme sur une page du serveur : « Connecter l'application Chat de
+//     bureau en tant que … ? ») et revient sur un mini serveur local
+//     http://127.0.0.1:<port>/sso
 //     (web/src-tauri/src/sso_loopback.rs), qui relaie le résultat par
 //     l'évènement Tauri `sso:callback`. Même chemin sous Windows, Linux et sur
 //     le TSE partagé : un port éphémère par session, et le secret empêche une
@@ -212,6 +214,10 @@ async function startDesktopSso(
     const port = await invoke<number>("sso_loopback_start");
     const res = await api.ssoStart({ returnTo: `http://127.0.0.1:${port}/sso`, client: "desktop" });
     if (signal.aborted) throw new SsoError("aborted");
+    // Le mini serveur local n'acceptera que le retour de CETTE connexion (un
+    // autre `GET /sso` sur le port, venu d'une autre session du TSE, ne
+    // l'arrête pas) : à lui dire avant d'ouvrir le navigateur.
+    await invoke("sso_loopback_expect", { login: res.loginId });
     if (!(await openExternal(res.url))) throw new SsoError("server_error");
     onWaiting();
 
@@ -230,7 +236,8 @@ async function startDesktopSso(
     });
 
     // Le mini serveur local est joignable par toutes les sessions de la
-    // machine (TSE) : seul le retour de NOTRE connexion est accepté.
+    // machine (TSE) : seul le retour de NOTRE connexion est accepté (déjà
+    // filtré côté Rust, revérifié ici).
     if (payload.login !== res.loginId) throw new SsoError("server_error");
     if (payload.error) throw new SsoError(payload.error);
     if (!payload.code) throw new SsoError("server_error");
@@ -277,6 +284,18 @@ export function useSsoLogin(
 
   // Démontage (connexion réussie, déconnexion…) : une attente en cours s'arrête.
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Web : la page partie chez Keycloak est restée « en cours ». Retour arrière
+  // depuis Keycloak (qui n'a pas de bouton « Annuler ») : le navigateur peut
+  // restaurer la page telle quelle depuis son cache (bfcache), état React
+  // compris ; sans ceci, bouton Keycloak et formulaire resteraient désactivés.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setPhase("idle");
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   const start = useCallback(
     async (apiBase: string) => {

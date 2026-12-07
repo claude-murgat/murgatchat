@@ -27,9 +27,14 @@ il a des clients natifs (app de bureau, APK Android).
      éphémère ouvert par l'app le temps de la connexion (boucle locale, aucune règle de
      pare-feu) ;
    - APK Android : `com.charlesmurgat.chat://sso`.
+
+   Pour l'app de bureau et l'APK, le serveur affiche d'abord une page « Connecter
+   l'application Chat de bureau (ou Android) en tant que *nom* ? » (compte, heure de la
+   demande) : le code n'est émis qu'après « Connecter » ; « Annuler » arrête la connexion.
 4. Seul ce client, qui détient le secret, peut échanger le code contre la session
    habituelle du chat (`POST /auth/sso/exchange`). Sur le TSE, une autre session qui
-   intercepterait le code ne peut donc rien en faire.
+   intercepterait le code d'une connexion lancée par quelqu'un d'autre ne peut donc rien
+   en faire.
 
 Comment le compte du chat est trouvé, dans l'ordre :
 
@@ -44,6 +49,27 @@ Un compte désactivé dans le chat le reste : la connexion est refusée. Les adm
 gérés dans le chat ; en plus, le rôle de royaume `admin-apps` ou le rôle de client
 `murgatchat:admin` rend admin à la connexion (jamais l'inverse : un admin n'est pas
 rétrogradé par Keycloak).
+
+### Risque restant : une connexion lancée par un tiers (TSE, Android)
+
+Le secret protège une connexion que la personne a lancée elle-même. Il ne protège pas
+d'une connexion **lancée par quelqu'un d'autre** : sur le TSE, l'adresse `127.0.0.1` est
+commune à toutes les sessions, si bien qu'un autre utilisateur du TSE peut lancer une
+connexion « app de bureau » vers un port à lui, puis envoyer l'adresse Keycloak (le vrai
+`auth.charlesmurgat.com`) à sa victime. Si celle-ci a déjà une session Keycloak ouverte,
+Keycloak ne lui demande rien et le code repartirait vers l'autre session, qui a le secret.
+Même chose sur Android avec une appli malveillante qui revendiquerait le schéma
+`com.charlesmurgat.chat`.
+
+C'est la raison de la page de confirmation : la victime voit « Connecter l'application
+Chat de bureau en tant que *son nom* ? » et l'avertissement « Tu n'as pas lancé cette
+connexion toi-même, à l'instant, depuis l'application ? Clique sur « Annuler » ». Le
+risque n'est pas nul pour autant (hameçonnage : quelqu'un qui clique « Connecter » sans
+lire). À rappeler aux utilisateurs du TSE : **ne jamais ouvrir un lien de connexion
+Keycloak reçu par message**, et ne cliquer « Connecter » que juste après avoir cliqué
+« Se connecter avec Keycloak » dans l'app. La page locale de l'app de bureau, elle,
+n'accepte que le retour de la connexion qu'elle attend et ne se laisse pas bloquer par
+une autre session (5 s au plus par requête).
 
 ## 1. Fiche pour l'administrateur Keycloak
 
@@ -96,12 +122,18 @@ KEYCLOAK_CLIENT_ID=murgatchat
 KEYCLOAK_CLIENT_SECRET=<secret de l'onglet Credentials>
 KEYCLOAK_REDIRECT_URI=https://serveur-chat.charlesmurgat.com/auth/sso/callback
 
-# Facultatives (vides en temps normal)
-KEYCLOAK_INTERNAL_URL=           # Keycloak vu par le serveur s'il diffère de KEYCLOAK_URL
-KEYCLOAK_ADMIN_ROLES=            # vide = « admin-apps murgatchat:admin »
-KEYCLOAK_TRUST_UNVERIFIED_EMAIL= # 1 = adresses non vérifiées acceptées (déconseillé)
-SSO_RETURN_ORIGINS=              # autres origines du web app, séparées par des virgules
-PASSWORD_LOGIN_FORCE=            # secours : 1 = mot de passe toujours permis
+# Facultatives (vides en temps normal). Commentaires sur leur propre ligne : après
+# une valeur vide, docker compose prendrait « # … » pour la valeur.
+# Keycloak vu par le serveur s'il diffère de KEYCLOAK_URL.
+KEYCLOAK_INTERNAL_URL=
+# Vide = « admin-apps murgatchat:admin ».
+KEYCLOAK_ADMIN_ROLES=
+# 1 = adresses non vérifiées acceptées (déconseillé).
+KEYCLOAK_TRUST_UNVERIFIED_EMAIL=
+# Autres origines du web app, séparées par des virgules.
+SSO_RETURN_ORIGINS=
+# Secours : 1 = mot de passe toujours permis.
+PASSWORD_LOGIN_FORCE=
 ```
 
 Les cinq variables `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`,
@@ -132,7 +164,11 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
    - *Dans Keycloak, pas encore relié* : sera relié à sa première connexion Keycloak.
    - *E-mail non vérifié* : faire vérifier l'adresse dans Keycloak.
    - *Désactivé dans Keycloak* : à réactiver chez Keycloak, ou à désactiver dans le chat.
-   - *Absent de Keycloak* : aucun compte Keycloak avec cette adresse.
+   - *Absent de Keycloak* : aucun compte Keycloak avec cette adresse, ou le compte
+     Keycloak auquel le compte du chat était relié a été supprimé. Dans ce dernier cas, si
+     l'informatique recrée la personne, sa connexion Keycloak sera refusée (« déjà relié à un
+     autre compte du chat ») tant que l'ancien lien n'est pas effacé dans la base :
+     `UPDATE "User" SET "keycloakSub" = NULL WHERE email = '<adresse>';`
    - *Inconnu* : annuaire injoignable, la raison est affichée (souvent le rôle
      `view-users` manquant).
    Le filtre « À traiter » masque les comptes reliés ; la dernière connexion et sa méthode
@@ -163,3 +199,5 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
   `docker-compose.e2e.yml`, port 9001).
 - App de bureau : `web/src-tauri/src/sso_loopback.rs` (retour sur 127.0.0.1, pur std) se
   teste seul : `rustc --edition 2021 --test sso_loopback.rs -o /tmp/t && /tmp/t`.
+- À vérifier à la main dans un vrai navigateur système (Windows, TSE, Linux, Android) : la
+  page de confirmation, puis le renvoi vers l'app après « Connecter ».

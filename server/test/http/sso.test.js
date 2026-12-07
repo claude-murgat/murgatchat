@@ -113,9 +113,21 @@ function landing(res) {
 
 const exchange = (body) => request(app).post("/auth/sso/exchange").send(body);
 
+// App de bureau, Android : après Keycloak, page « Connecter l'application … ? »
+// du serveur ; ses champs cachés, puis son formulaire tel que l'envoie le navigateur.
+function confirmForm(res) {
+  expect(res.status).toBe(200);
+  const field = (name) => res.text.match(new RegExp(`name="${name}" value="([^"]*)"`))?.[1];
+  return { login: field("login"), confirm: field("confirm") };
+}
+const confirm = (form, action = "connect") =>
+  request(app).post("/auth/sso/confirm").type("form").send({ ...form, action });
+
 async function ssoLogin(username, startBody) {
   const started = await start(startBody);
-  const { loc, q } = landing(await browse(started, username));
+  let res = await browse(started, username);
+  if (res.status === 200) res = await confirm(confirmForm(res));
+  const { loc, q } = landing(res);
   if (q.sso_error) return { started, loc, q, error: q.sso_error };
   const ex = await exchange({ loginId: q.sso_login, code: q.sso_code, secret: started.secret });
   return { started, loc, q, ex };
@@ -350,6 +362,18 @@ describe("SSO login: account creation", () => {
     expect(a4.ex.body.user.username).toBe(`${"a".repeat(28)}-2`);
   });
 
+  it("never gives the bot's username to a person, even before the bot exists", async () => {
+    await registerUser(app);
+    idp.setUsers([kcUser("claude")]);
+    const { ex } = await ssoLogin("claude");
+    expect(ex.status).toBe(200);
+    expect(ex.body.user.username).toBe("claude-2");
+    // Le compte technique, créé ensuite à son premier usage, reste à part.
+    const bot = await ensureBot();
+    expect(bot.username).toBe(BOT_USERNAME);
+    expect(bot.id).not.toBe(ex.body.user.id);
+  });
+
   it("makes the very first account owner and admin", async () => {
     idp.setUsers([kcUser("first")]);
     const { ex } = await ssoLogin("first");
@@ -571,6 +595,91 @@ describe("GET /auth/sso/callback", () => {
     expect(droid.ex.status).toBe(200);
   });
 
+  it("desktop/Android: no code before the person confirms on the server's page", async () => {
+    await registerUser(app);
+    idp.setUsers([kcUser("kim", { firstName: "<b>Kim</b>" })]);
+    // Connexion lancée par un tiers (sur le TSE : un autre utilisateur, vers SON
+    // port local) qui garde le secret et envoie l'adresse Keycloak à « kim ».
+    const started = await start({ returnTo: "http://127.0.0.1:51234/sso", client: "desktop" });
+    const page = await browse(started, "kim");
+    expect(page.status).toBe(200);
+    expect(page.headers.location).toBeUndefined();
+    expect(page.headers["content-type"]).toMatch(/text\/html/);
+    expect(page.headers["cache-control"]).toBe("no-store");
+    expect(page.headers["referrer-policy"]).toBe("no-referrer");
+    expect(page.headers["content-security-policy"]).toContain(
+      "form-action 'self' http://127.0.0.1:51234;"
+    );
+    expect(page.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    // Qui se connecte, à quelle app (texte échappé), et l'invitation à annuler.
+    expect(page.text).toContain(
+      "Connecter l'application Chat de bureau en tant que &#60;b&#62;Kim&#60;/b&#62; Test ?"
+    );
+    expect(page.text).not.toContain("<b>Kim");
+    expect(page.text).toContain("kim@charlesmurgat.test");
+    expect(page.text).toMatch(/Connexion demandée à \d\d:\d\d\./);
+    expect(page.text).toContain("Tu n'as pas lancé cette connexion toi-même");
+    const form = confirmForm(page);
+    expect(form.login).toBe(started.loginId);
+    expect(form.confirm).toBeTruthy();
+
+    // Le tiers a le secret, mais aucun code n'existe encore.
+    const row = await prisma.ssoLogin.findUnique({ where: { id: started.loginId } });
+    expect(row.codeHash).toBeNull();
+    expect(row.confirmHash).toBe(crypto.createHash("sha256").update(form.confirm).digest("hex"));
+    for (const code of ["x", form.confirm]) {
+      const ex = await exchange({ loginId: started.loginId, code, secret: started.secret });
+      expect(ex.body).toEqual({ error: "invalid_code" });
+    }
+    // Ni sans le jeton de la page, ni avec un faux.
+    for (const bad of [{ login: form.login }, { ...form, confirm: "devine" }, { ...form, login: "x" }]) {
+      const res = await confirm(bad);
+      expect(res.status).toBe(400);
+      expect(res.headers.location).toBeUndefined();
+      expect(res.text).toContain("Ce lien de connexion a expiré.");
+    }
+
+    // « Connecter » : renvoi vers l'app avec le code ; un double envoi du
+    // formulaire (double clic) renvoie le même code.
+    const { loc, q } = landing(await confirm(form));
+    expect(`${loc.origin}${loc.pathname}`).toBe("http://127.0.0.1:51234/sso");
+    expect(q.sso_login).toBe(started.loginId);
+    expect(q.sso_code).toBeTruthy();
+    expect(landing(await confirm(form)).q.sso_code).toBe(q.sso_code);
+    const ok = await exchange({ loginId: q.sso_login, code: q.sso_code, secret: started.secret });
+    expect(ok.status).toBe(200);
+    expect(ok.body.user.username).toBe("kim");
+    // Après l'échange, la page ne sert plus.
+    expect((await confirm(form)).status).toBe(400);
+  });
+
+  it("desktop/Android: « Annuler » on the confirmation page cancels the login", async () => {
+    await registerUser(app);
+    idp.setUsers([kcUser("noe")]);
+    const started = await start({ returnTo: "com.charlesmurgat.chat://sso", client: "android" });
+    const page = await browse(started, "noe");
+    expect(page.text).toContain("Connecter l'application Chat Android en tant que Noe Test ?");
+    expect(page.headers["content-security-policy"]).toContain(
+      "form-action 'self' com.charlesmurgat.chat:;"
+    );
+    const form = confirmForm(page);
+    const res = await confirm(form, "cancel");
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(
+      `com.charlesmurgat.chat://sso?sso_login=${started.loginId}&sso_error=cancelled`
+    );
+    expect((await confirm(form)).status).toBe(400);
+
+    // Page laissée ouverte au-delà de 2 min : expirée.
+    const late = await start({ returnTo: "http://127.0.0.1:51235/sso", client: "desktop" });
+    const lateForm = confirmForm(await browse(late, "noe"));
+    await prisma.ssoLogin.update({
+      where: { id: late.loginId },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    expect((await confirm(lateForm)).status).toBe(400);
+  });
+
   it("rejects a bad nonce, a wrong issuer, a bad signature or a foreign azp", async () => {
     await registerUser(app);
     idp.setUsers([kcUser("mal")]);
@@ -696,6 +805,18 @@ describe("GET /auth/sso/directory", () => {
     setSsoEnv({ KEYCLOAK_TRUST_UNVERIFIED_EMAIL: "1" });
     const trusted = await authed(app, admin.token).get("/auth/sso/directory?refresh=1");
     expect(statuses(trusted.body).unver).toBe("found");
+  });
+
+  it("a linked account whose Keycloak account was deleted is missing, even if recreated with its email", async () => {
+    const admin = await registerUser(app, { email: "admin@charlesmurgat.test", username: "admin" });
+    idp.setUsers([kcUser("admin"), kcUser("rita")]);
+    await ssoLogin("rita");
+    // L'informatique supprime le compte Keycloak relié et recrée la personne.
+    idp.setUsers([kcUser("admin"), kcUser("rita", { sub: "kc-rita-recreated" })]);
+    const res = await authed(app, admin.token).get("/auth/sso/directory?refresh=1");
+    expect(statuses(res.body).rita).toBe("missing");
+    // C'est bien ce qui l'attend : sa connexion Keycloak est refusée.
+    expect((await ssoLogin("rita")).error).toBe("conflict");
   });
 
   it("caches the list 5 min (refresh=1 bypasses) and refetches the service token on 401", async () => {

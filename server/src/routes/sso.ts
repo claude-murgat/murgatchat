@@ -10,9 +10,22 @@
 //   3. le serveur échange le code, vérifie les jetons, retrouve / relie / crée
 //      le compte du chat, puis renvoie le navigateur vers l'adresse de retour
 //      avec un code de résultat à usage unique (`sso_login` + `sso_code`) ;
+//      app de bureau et Android : seulement après confirmation sur une page
+//      « Connecter l'application … en tant que … ? » (POST /confirm) ;
 //   4. POST /exchange : seul le client qui a le `secret` peut échanger ce code
 //      contre la session habituelle du chat (même réponse que /auth/login).
-import { Router } from "express";
+//
+// Pourquoi cette confirmation : le secret protège une connexion lancée par la
+// personne elle-même, pas une connexion lancée par un tiers. Sur le TSE
+// partagé, la boucle locale 127.0.0.1 est commune à toutes les sessions : un
+// autre utilisateur peut lancer une connexion « desktop » vers SON port et
+// envoyer l'adresse Keycloak à sa victime ; avec une session Keycloak déjà
+// ouverte, celle-ci serait connectée en un clic, sans rien voir, et le code
+// partirait chez l'autre. Même chose sur Android avec une app qui revendique
+// le schéma com.charlesmurgat.chat. La page montre qui se connecte, à quelle
+// app, et demande de confirmer. (Web : le code revient sur l'origine du web
+// app, il n'est utilisable que par l'onglet qui a lancé la connexion.)
+import express, { Router } from "express";
 import type { Response } from "express";
 import type { Server } from "socket.io";
 import type { Prisma, User } from "@prisma/client";
@@ -116,16 +129,7 @@ router.post("/start", async (req, res) => {
 
 // GET /auth/sso/callback : retour du navigateur depuis Keycloak.
 router.get("/callback", async (req, res) => {
-  // Ni l'adresse (code Keycloak) ni la page ne doivent fuiter ou rester en cache.
-  res.set("Referrer-Policy", "no-referrer");
-  res.set("Cache-Control", "no-store");
-  // La seule page HTML de l'API (helmet y laisse la CSP à nginx, côté web) :
-  // rien d'autre que son style en ligne.
-  res.set(
-    "Content-Security-Policy",
-    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-  );
-
+  htmlHeaders(res);
   const cfg = ssoConfig();
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const login = cfg && state ? await prisma.ssoLogin.findUnique({ where: { id: state } }) : null;
@@ -142,13 +146,11 @@ router.get("/callback", async (req, res) => {
   });
   if (claimed.count !== 1) return expiredPage(res);
 
-  const back = (params: Record<string, string>) =>
-    res.redirect(302, withQuery(login.returnTo, { sso_login: login.id, ...params }));
   const fail = async (reason: string) => {
     await prisma.ssoLogin
       .update({ where: { id: login.id }, data: { error: reason } })
       .catch(() => {});
-    back({ sso_error: reason });
+    redirectBack(res, login, { sso_error: reason });
   };
 
   const kcError = typeof req.query.error === "string" ? req.query.error : null;
@@ -164,6 +166,19 @@ router.get("/callback", async (req, res) => {
   try {
     const identity = await exchangeCode(cfg, code, verifier, login.nonce);
     const user = await resolveUser(req.io, cfg, identity);
+    if (login.client !== "web") {
+      // App de bureau, Android : pas de code avant la confirmation (POST /confirm).
+      const confirmToken = randomToken();
+      await prisma.ssoLogin.update({
+        where: { id: login.id },
+        data: {
+          userId: user.id,
+          confirmHash: sha256Hex(confirmToken),
+          expiresAt: new Date(Date.now() + RESULT_TTL_MS),
+        },
+      });
+      return confirmPage(res, login, user, confirmToken);
+    }
     const resultCode = randomToken();
     await prisma.ssoLogin.update({
       where: { id: login.id },
@@ -173,7 +188,7 @@ router.get("/callback", async (req, res) => {
         expiresAt: new Date(Date.now() + RESULT_TTL_MS),
       },
     });
-    back({ sso_code: resultCode });
+    redirectBack(res, login, { sso_code: resultCode });
   } catch (e) {
     if (e instanceof SsoFailure) {
       console.warn(`[sso] login refused: ${e.reason}`);
@@ -184,6 +199,49 @@ router.get("/callback", async (req, res) => {
     return fail("server_error");
   }
 });
+
+// POST /auth/sso/confirm : réponse de la page « Connecter l'application … ? »
+// (formulaire ; app de bureau et Android). « Connecter » émet le code de
+// résultat et renvoie le navigateur vers l'app ; « Annuler » y renvoie
+// sso_error=cancelled. Le jeton de la page (son empreinte est sur la ligne)
+// n'est connu que du navigateur qui a fait la connexion Keycloak.
+router.post(
+  "/confirm",
+  express.urlencoded({ extended: false, limit: "4kb" }),
+  async (req, res) => {
+    htmlHeaders(res);
+    const form = (req.body || {}) as Record<string, unknown>;
+    const id = typeof form.login === "string" ? form.login : "";
+    const token = typeof form.confirm === "string" ? form.confirm : "";
+    const row = ssoConfig() && id ? await prisma.ssoLogin.findUnique({ where: { id } }) : null;
+    const now = new Date();
+    if (
+      !row ||
+      !row.userId ||
+      row.error ||
+      row.consumedAt ||
+      row.expiresAt <= now ||
+      !hashMatches(token, row.confirmHash)
+    ) {
+      return expiredPage(res);
+    }
+    if (form.action === "cancel") {
+      await prisma.ssoLogin.update({ where: { id: row.id }, data: { error: "cancelled" } });
+      return redirectBack(res, row, { sso_error: "cancelled" });
+    }
+    // Un double envoi du formulaire (double clic) renvoie le même code.
+    const code = confirmedCode(token);
+    const codeHash = sha256Hex(code);
+    if (row.codeHash !== codeHash) {
+      const done = await prisma.ssoLogin.updateMany({
+        where: { id: row.id, codeHash: null, error: null, consumedAt: null },
+        data: { codeHash, expiresAt: new Date(now.getTime() + RESULT_TTL_MS) },
+      });
+      if (done.count !== 1) return expiredPage(res);
+    }
+    redirectBack(res, row, { sso_code: code });
+  }
+);
 
 // POST /auth/sso/exchange (public) : code de résultat → session du chat.
 router.post("/exchange", async (req, res) => {
@@ -236,10 +294,13 @@ router.get("/directory", requireAuth, requireAdmin, async (req, res) => {
     const byEmail = new Map<string, KeycloakUser>();
     for (const k of dir.users) if (k.email && !byEmail.has(k.email)) byEmail.set(k.email, k);
     statusOf = (u) => {
-      const kc = (u.keycloakSub ? byId.get(u.keycloakSub) : undefined) ?? byEmail.get(u.email.toLowerCase());
+      // Compte déjà relié : seul SON compte Keycloak compte. Supprimé (même
+      // recréé avec la même adresse), la connexion Keycloak serait refusée
+      // (« conflict ») : « missing », jamais « found » par l'adresse.
+      const kc = u.keycloakSub ? byId.get(u.keycloakSub) : byEmail.get(u.email.toLowerCase());
       if (!kc) return "missing";
       if (!kc.enabled) return "disabled";
-      if (kc.id === u.keycloakSub) return "linked";
+      if (u.keycloakSub) return "linked";
       return kc.emailVerified || trust ? "found" : "unverified";
     };
   }
@@ -385,23 +446,118 @@ export function baseUsername(idn: Pick<KeycloakIdentity, "preferredUsername" | "
 }
 
 // Rendu unique par suffixe : jean, jean-2, jean-3… (toujours 30 caractères au plus).
+// Le nom du compte technique (BOT_USERNAME) est toujours pris, même tant que ce
+// compte n'existe pas encore (ensureBot le crée à son premier usage et le
+// retrouve par ce nom).
 async function uniqueUsername(tx: Prisma.TransactionClient, base: string): Promise<string> {
   for (let n = 1; n <= 200; n++) {
     const suffix = n === 1 ? "" : `-${n}`;
     const candidate = `${base.slice(0, 30 - suffix.length)}${suffix}`;
+    if (candidate === BOT_USERNAME) continue;
     const taken = await tx.user.findUnique({ where: { username: candidate }, select: { id: true } });
     if (!taken) return candidate;
   }
   return `${base.slice(0, 21)}-${crypto.randomBytes(4).toString("hex")}`;
 }
 
-// ── Page d'erreur du retour de Keycloak ────────────────────────────────────
+// ── Pages HTML du retour de Keycloak ───────────────────────────────────────
+
+/** Renvoie le navigateur vers le client de la connexion (adresse déjà validée). */
+function redirectBack(
+  res: Response,
+  login: { id: string; returnTo: string },
+  params: Record<string, string>
+) {
+  res.redirect(302, withQuery(login.returnTo, { sso_login: login.id, ...params }));
+}
+
+// En-têtes de /callback et /confirm. Ni l'adresse (code Keycloak) ni la page ne
+// doivent fuiter ou rester en cache. Les seules pages HTML de l'API (helmet y
+// laisse la CSP à nginx, côté web) : rien d'autre que leur style en ligne, et
+// leur formulaire (page de confirmation) vers l'API et l'adresse de retour.
+function htmlHeaders(res: Response, formAction = "'none'") {
+  res.set("Referrer-Policy", "no-referrer");
+  res.set("Cache-Control", "no-store");
+  res.set(
+    "Content-Security-Policy",
+    `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'`
+  );
+}
+
+// Code de résultat d'une connexion confirmée : dérivé du jeton de la page de
+// confirmation (secret, 32 octets), pour qu'un second envoi du formulaire
+// renvoie le même code au lieu d'en invalider un déjà en route vers l'app.
+const confirmedCode = (confirmToken: string) =>
+  crypto.createHash("sha256").update(`sso-result:${confirmToken}`).digest("base64url");
+
+const APP_LABELS: Record<string, string> = {
+  desktop: "l'application Chat de bureau",
+  android: "l'application Chat Android",
+};
+
+// Heure de Paris, ex. « 14:02 » ; vide si l'environnement ne sait pas la donner.
+function parisTime(d: Date): string {
+  try {
+    return new Intl.DateTimeFormat("fr-FR", {
+      timeZone: "Europe/Paris",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(d);
+  } catch {
+    return "";
+  }
+}
+
+// Source CSP de l'adresse de retour (validée) : l'origine http de la boucle
+// locale, ou le schéma de l'app Android. La redirection qui suit l'envoi du
+// formulaire est soumise à form-action.
+function returnToSource(returnTo: string): string {
+  const u = new URL(returnTo);
+  return u.protocol === "http:" || u.protocol === "https:" ? u.origin : u.protocol;
+}
+
+// Page « Connecter l'application … en tant que … ? » (app de bureau, Android).
+function confirmPage(
+  res: Response,
+  login: { id: string; client: string; returnTo: string; createdAt: Date },
+  user: Pick<User, "displayName" | "username" | "email">,
+  confirmToken: string
+) {
+  const app = APP_LABELS[login.client] || "l'application Chat";
+  const at = parisTime(login.createdAt);
+  htmlHeaders(res, `'self' ${returnToSource(login.returnTo)}`);
+  res
+    .status(200)
+    .type("html")
+    .send(
+      htmlShell(
+        "Connecter l'application Chat ?",
+        `<h1>Connecter ${escapeHtml(app)} en tant que ${escapeHtml(user.displayName)} ?</h1>
+<p>Compte du chat : <strong>${escapeHtml(user.username)}</strong> (${escapeHtml(user.email)}).${
+          at ? ` Connexion demandée à ${escapeHtml(at)}.` : ""
+        }</p>
+<p class="warn">Tu n'as pas lancé cette connexion toi-même, à l'instant, depuis l'application ?
+Clique sur « Annuler » : quelqu'un essaie peut-être d'ouvrir une session à ta place.</p>
+<form method="post" action="confirm">
+<input type="hidden" name="login" value="${escapeHtml(login.id)}">
+<input type="hidden" name="confirm" value="${escapeHtml(confirmToken)}">
+<button type="submit" name="action" value="connect" class="primary">Connecter</button>
+<button type="submit" name="action" value="cancel">Annuler</button>
+</form>`
+      )
+    );
+}
 
 // Pour du texte et des attributs entre guillemets doubles (seuls usages ici).
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // Petite page autonome (aucune ressource externe), sans redirection.
 export function htmlPage(title: string, message: string) {
+  return htmlShell(title, `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>`);
+}
+
+// Gabarit commun ; `bodyHtml` est du HTML déjà échappé.
+function htmlShell(title: string, bodyHtml: string) {
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -417,13 +573,22 @@ export function htmlPage(title: string, message: string) {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
   h1 { font-size: 1.15rem; margin: 0 0 8px; }
   p { margin: 0; line-height: 1.5; }
+  p + p { margin-top: 12px; }
+  .warn { font-size: 0.9rem; color: #8a5a00; }
+  form { margin-top: 20px; display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid #c8c8cc;
+    background: transparent; color: inherit; cursor: pointer; }
+  button.primary { background: #3f0e40; border-color: #3f0e40; color: #fff; font-weight: 600; }
   @media (prefers-color-scheme: dark) {
     body { background: #1a1d21; color: #e8e8e8; }
     main { background: #222529; }
+    .warn { color: #e0b050; }
+    button { border-color: #4a4d52; }
+    button.primary { background: #6b3a6b; border-color: #6b3a6b; }
   }
 </style>
 </head>
-<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></main></body>
+<body><main>${bodyHtml}</main></body>
 </html>`;
 }
 
