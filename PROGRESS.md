@@ -2341,6 +2341,54 @@ dépendances relevées, aucune fonctionnalité nouvelle.
      (#541, point 198). Sur le TSE, un admin doit installer la 1.6.29 : les comptes standard
      ne se mettent pas à jour eux-mêmes.
 
+## Itération 2026-12-07 — connexion Keycloak (SSO)
+
+En bref, pour les utilisateurs : on se connecte au chat avec son **compte Charles Murgat**
+(Keycloak), comme aux autres applis de l'entreprise — bouton « Se connecter avec Keycloak »
+sur le web, la PWA et l'app de bureau. Un compte existant se relie à Keycloak en un clic
+depuis le bandeau « Le chat passe à la connexion Keycloak » et garde tout son historique.
+Quand tout le monde est passé, un admin coupe la connexion par mot de passe depuis
+l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le serveur.
+
+200. **Serveur courtier OIDC** — le serveur est le seul client de Keycloak (client
+     confidentiel, code d'autorisation + PKCE S256, jetons vérifiés par JWKS) : `GET
+     /auth/sso/config`, `POST /auth/sso/start`, `GET /auth/sso/callback`, `POST
+     /auth/sso/exchange` (code de résultat à usage unique, échangé avec un secret resté chez
+     le client), `GET /auth/sso/directory` et `PUT /auth/sso/settings` (admin). Comptes
+     rapprochés par l'identifiant Keycloak, puis par e-mail vérifié ; création à la première
+     connexion ; les rôles `admin-apps` / `murgatchat:admin` donnent l'admin ; dernière
+     connexion et méthode (mot de passe / Keycloak) suivies par compte. Activé par les cinq
+     variables `KEYCLOAK_*` (vides = comportement inchangé). Tests : `server/test/http/sso.test.js`
+     et `server/test/unit/sso.test.js` contre un faux Keycloak sans dépendance
+     (`tools/fake-oidc/fake-oidc.mjs`).
+201. **Écran de connexion** — « Se connecter avec Keycloak » sous « Compte Charles Murgat »,
+     puis « ou avec un mot de passe » ; une fois le mot de passe coupé, l'écran se réduit au
+     bouton Keycloak. Web et PWA : aller-retour par Keycloak, la session en cours est gardée
+     dans `sessionStorage` (`chat_sso_pending`) et l'adresse est nettoyée au retour. Erreurs
+     en français (connexion annulée, e-mail non vérifié, compte désactivé, conflit…).
+202. **App de bureau** — la connexion s'ouvre dans le navigateur du poste ; l'app attend
+     « Connexion en cours dans ton navigateur… » (bouton « Annuler ») et reçoit le retour sur
+     une page locale `http://127.0.0.1:<port>/sso` ouverte le temps de la connexion (10 min au
+     plus), puis revient au premier plan. Rust : `sso_loopback.rs` (bibliothèque standard
+     seule, testée avec `rustc --test`) et `sso.rs` (commandes `sso_loopback_start` /
+     `sso_loopback_cancel`, évènement `sso:callback`).
+203. **Bandeau « Le chat passe à la connexion Keycloak »** — pour un compte pas encore relié
+     ou connecté par mot de passe : « Relier mon compte Keycloak », « Pas de compte Keycloak ?
+     Demande-le à l'informatique. » ; masquable 7 jours.
+204. **Onglet « Keycloak » de l'administration** — chaque compte du chat face à l'annuaire
+     Keycloak (relié, dans Keycloak mais pas encore relié, e-mail non vérifié, désactivé dans
+     Keycloak, absent), filtre « À traiter », « Actualiser », « Exporter les absents (CSV) »
+     pour l'informatique, raison affichée quand l'annuaire est inaccessible, et l'interrupteur
+     « Connexion par mot de passe » (confirmation avant de couper, qui rappelle le TSE et
+     l'APK). Badge « Keycloak » dans la liste des utilisateurs ; le profil ne propose plus de
+     changer un mot de passe inexistant ou inutilisable.
+205. **e2e et docs** — service `oidc-e2e` (faux Keycloak, port 9001) dans
+     `docker-compose.e2e.yml`, attendu par la CI ; `e2e/tests/sso.spec.js` (6 parcours, dont
+     l'app de bureau avec un faux `__TAURI_INTERNALS__`). [docs/keycloak.md](docs/keycloak.md) :
+     fiche pour l'administrateur Keycloak, variables de prod et déroulé de la bascule.
+     **À vérifier à la main** : la page locale de l'app de bureau sous Windows (dont le TSE)
+     et Linux, l'APK (retour `com.charlesmurgat.chat://sso`, pas encore côté appli Android).
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier

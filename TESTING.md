@@ -132,6 +132,12 @@ npm test -- test/http/auth.test.js   # un fichier
   « … » compris, 2 000 octets JSON au plus, paire de substitution jamais coupée.
 - `test/unit/diskAlert.test.js` — disque presque plein : alerte dans `support-dev` à 90 %
   puis 95 %, une fois par palier, réarmée 2 points sous le palier.
+- `test/http/sso.test.js` — connexion Keycloak contre un faux Keycloak lancé dans le
+  processus des tests ([`tools/fake-oidc/fake-oidc.mjs`](tools/fake-oidc/fake-oidc.mjs),
+  sans dépendance) : config, liste blanche de `returnTo`, création / liaison / conflit /
+  compte désactivé / e-mail non vérifié, rôle d'admin, jetons altérés, échange à usage
+  unique, annuaire, bascule du mot de passe, dernière connexion, suppression d'un compte.
+  `test/unit/sso.test.js` : rôles d'admin, `returnTo`, identifiants.
 
 > Note : le handler de connexion Socket.IO enregistre ses écouteurs après un
 > `await` ; un client qui émet immédiatement après `connect` peut perdre des
@@ -194,6 +200,18 @@ sur l'app de bureau (faux `__TAURI_INTERNALS__`), un fil resté en plan se charg
 la fenêtre depuis le tray, sans changer de conversation ; « Ne pas déranger » activé pendant
 une coupure du socket ne vide plus le fil affiché. Les trois échouent sur le code d'avant le
 correctif.
+`sso.spec.js` : connexion Keycloak contre le faux Keycloak du stack (service `oidc-e2e`,
+port 9001, un bouton par compte de test) — premier passage qui crée le compte (adresse
+nettoyée, rien dans `sessionStorage`) ; un compte à mot de passe voit le bandeau « Le chat
+passe à la connexion Keycloak », le relie et garde son historique ; un rôle `admin-apps` donne
+l'admin ; onglet « Keycloak » de l'administration (statuts, « À traiter », export CSV des
+absents, annuaire indisponible) ; « Annuler » chez Keycloak → « Connexion annulée. » ;
+connexion par mot de passe coupée depuis l'administration (confirmation, plus de changement
+de mot de passe, écran réduit au bouton Keycloak, `403` côté API) ; app de bureau avec un faux
+`__TAURI_INTERNALS__` (« Annuler » ferme la page de retour locale, un retour d'une autre
+connexion est refusé, un code volé sans le secret ne vaut rien). **À vérifier à la main** :
+le vrai navigateur système et la page `127.0.0.1` de l'app de bureau sous Windows et Linux,
+le retour `com.charlesmurgat.chat://sso` de l'APK.
 `notifications.spec.js` : même technique pour le service worker (un push récent ne passe pas
 par l'attente de l'API, un push retenu si ; rien pour la conversation ouverte au premier plan ;
 une seule alerte quand un message arrive par le socket et par le push) ; pour Windows, un faux
@@ -204,7 +222,7 @@ téléphone : l'affichage et le retrait réels des toasts, le délai sur un Andr
 
 ### Option recommandée — stack isolé (ne touche pas la base de dev)
 ```bash
-docker compose -f docker-compose.e2e.yml up -d --build      # db 5435, api 4001, web 5174
+docker compose -f docker-compose.e2e.yml up -d --build      # db 5435, api 4001, web 5174, faux Keycloak 9001
 cd e2e
 npm install
 npx playwright install chromium
@@ -220,6 +238,16 @@ cd e2e && npm install && npx playwright install chromium && npm test
 ```
 
 Rapport HTML : `npm --prefix e2e run report`.
+
+### Page de retour de l'app de bureau (Rust, sans Tauri)
+La page locale qui reçoit le retour de Keycloak dans l'app de bureau
+([`web/src-tauri/src/sso_loopback.rs`](web/src-tauri/src/sso_loopback.rs)) n'utilise que la
+bibliothèque standard : ses tests (analyse de la requête, décodage, pages, refus des autres
+requêtes, plafond de taille, attente avec arrêt et échéance) tournent sans compiler l'app.
+```bash
+docker run --rm -v "$PWD/web/src-tauri/src:/s" -w /s rust:1-slim \
+  sh -c 'rustc --edition 2021 --test sso_loopback.rs -o /tmp/t && /tmp/t'
+```
 
 ---
 
@@ -288,7 +316,7 @@ k6 run -e SMOKE=1 load/k6/chat-load.js
 - **backend** — service Postgres + `npm ci` + `prisma generate` + `npm test`
   (passe `TEST_DATABASE_URL`, donc pas de Docker-in-Docker).
 - **e2e** — monte `docker-compose.e2e.yml`, installe Playwright + Chromium,
-  attend la santé du stack, lance le parcours, puis démonte (artefact = rapport
+  attend la santé du stack (API, web et faux Keycloak), lance le parcours, puis démonte (artefact = rapport
   Playwright en cas d'échec).
 - **lint** — ESLint 9 (flat config) sur `web/` et `server/` (`npm run lint` dans chaque
   package). Échoue sur toute **erreur** ; `react-hooks/exhaustive-deps` reste en warning

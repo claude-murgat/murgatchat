@@ -311,8 +311,24 @@ Tables (Prisma) :
 | `UPLOAD_DIR`               | `/data/uploads`         | répertoire de stockage des PJ                     |
 | `PORT`                     | `4000`                  | port HTTP                                         |
 | `CORS_ORIGIN`              | `*`                     | origine CORS autorisée                            |
+| `APP_URL`                  | `http://localhost:5173` | adresse du web app (liens d'invitation) ; seule origine web acceptée en retour de connexion Keycloak |
+| `KEYCLOAK_URL`             | (vide = SSO coupé)      | Keycloak vu par le navigateur, ex. `https://auth.charlesmurgat.com` |
+| `KEYCLOAK_REALM`           | (vide = SSO coupé)      | realm (`charlesmurgat`)                           |
+| `KEYCLOAK_CLIENT_ID`       | (vide = SSO coupé)      | client confidentiel du chat (`murgatchat`)        |
+| `KEYCLOAK_CLIENT_SECRET`   | (vide = SSO coupé)      | secret du client (onglet *Credentials*)           |
+| `KEYCLOAK_REDIRECT_URI`    | (vide = SSO coupé)      | `https://<api>/auth/sso/callback`, seule adresse de retour enregistrée chez Keycloak |
+| `KEYCLOAK_INTERNAL_URL`    | `KEYCLOAK_URL`          | Keycloak vu par le serveur (jetons, clés, annuaire), s'il diffère |
+| `KEYCLOAK_ADMIN_ROLES`     | `admin-apps murgatchat:admin` | rôles qui font un admin du chat (realm, ou `client:rôle`) |
+| `KEYCLOAK_TRUST_UNVERIFIED_EMAIL` | (vide)           | `1` = adresses non vérifiées acceptées (déconseillé) |
+| `SSO_RETURN_ORIGINS`       | (vide)                  | autres origines du web app, séparées par des virgules |
+| `PASSWORD_LOGIN_FORCE`     | (vide)                  | secours : `1` = connexion par mot de passe toujours permise (panne de Keycloak) |
 
 Génère une clé prod avec : `openssl rand -hex 32`.
+
+La connexion Keycloak ne s'active qu'avec les cinq variables `KEYCLOAK_URL`, `KEYCLOAK_REALM`,
+`KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` et `KEYCLOAK_REDIRECT_URI` ; fiche pour
+l'administrateur Keycloak, valeurs de prod et déroulé de la bascule dans
+[docs/keycloak.md](docs/keycloak.md).
 
 ## Endpoints HTTP
 
@@ -322,6 +338,12 @@ Génère une clé prod avec : `openssl rand -hex 32`.
 | POST    | `/auth/register`                   | inscription                                  |
 | POST    | `/auth/login`                      | connexion                                    |
 | GET     | `/auth/me`                         | utilisateur courant                          |
+| GET     | `/auth/sso/config`                 | `{ enabled, passwordLogin }` : ce qu'affiche l'écran de connexion (public) |
+| POST    | `/auth/sso/start`                  | `{ returnTo, client }` → `{ url, loginId, secret }` : démarre une connexion Keycloak (public) |
+| GET     | `/auth/sso/callback`               | retour du navigateur depuis Keycloak, renvoie vers `returnTo` avec `sso_login` + `sso_code` (ou `sso_error`) |
+| POST    | `/auth/sso/exchange`               | `{ loginId, code, secret }` → `{ token, user }` (public, usage unique) |
+| GET     | `/auth/sso/directory?refresh=1`    | chaque compte du chat face à l'annuaire Keycloak (admin) |
+| PUT     | `/auth/sso/settings`               | `{ passwordLogin }` : couper / rétablir la connexion par mot de passe (admin) |
 | POST    | `/auth/dnd`                        | `{ minutes }` (0 = désactive DnD)            |
 | GET     | `/auth/users?q=&page=`             | lister les utilisateurs (admin)              |
 | PATCH   | `/auth/users/:id`                  | `{ isAdmin?, status? }` — rôle (propriétaire) ou désactivation (admin ; sessions ouvertes coupées aussitôt) |
@@ -557,6 +579,13 @@ Le code est **100 % JS/JSX** — TypeScript sert d'**analyseur**, jamais de comp
   rooms Socket.IO (`channel:join` et l'indicateur de saisie réservés aux membres ; un membre retiré
   quitte la room aussitôt). Le salon du pipeline (`support-dev`) est réservé aux admins : un admin
   rétrogradé le perd sur-le-champ.
+- **Connexion Keycloak (SSO)** : le serveur est le seul client OIDC de Keycloak (code +
+  PKCE, jetons vérifiés côté serveur). Web, appli de bureau (page de retour sur
+  `127.0.0.1`, port éphémère) et APK reçoivent un code de résultat à usage unique qu'ils
+  échangent avec un secret gardé de leur côté : un code intercepté seul ne vaut rien.
+  Comptes rapprochés par l'identifiant Keycloak, puis par e-mail vérifié ; les rôles
+  `KEYCLOAK_ADMIN_ROLES` donnent l'admin. Un admin peut couper la connexion par mot de
+  passe depuis l'onglet « Keycloak » de l'administration. Voir [docs/keycloak.md](docs/keycloak.md).
 - **CORS `*`** : OK en dev, à restreindre en prod.
 - **Pas de HTTPS direct** sur le backend : à reverse-proxier (Caddy/nginx) en prod.
 - **Conteneurs non-root** : serveur en user `node`, web sur base `nginx-unprivileged`
