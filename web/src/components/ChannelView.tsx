@@ -689,6 +689,12 @@ export default function ChannelView({
     // aboutit tient lieu d'ouverture.
     let latest = 0;
     let opened = false;
+    // Ouverture en échec (panne, délai dépassé, réseau pas encore prêt au
+    // démarrage) : en plus du bouton « Réessayer », un nouvel essai automatique,
+    // de plus en plus espacé (2 s, 4 s… 30 s au plus), jusqu'à ce que le fil
+    // s'affiche ou qu'on change de conversation.
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
     setFailedChannelId(null);
     setScheduled([]);
     setLoadingOlder(false);
@@ -702,6 +708,8 @@ export default function ChannelView({
     // (PWA en arrière-plan, veille, changement de réseau) n'a jamais été poussé
     // par le socket, et n'apparaîtrait sinon qu'en rouvrant la conversation.
     const load = () => {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
       const attempt = ++latest;
       pendingLiveRef.current = [];
       api
@@ -710,8 +718,10 @@ export default function ChannelView({
           if (cancelled || attempt !== latest) return;
           const live = pendingLiveRef.current ?? [];
           pendingLiveRef.current = null;
+          failures = 0;
           if (!opened) {
             opened = true;
+            setFailedChannelId(null);
             // Ouverture : sur le PREMIER message non lu s'il y en a un (et qu'il est
             // dans la page chargée), sinon en bas (dernier message).
             const fuId =
@@ -745,25 +755,49 @@ export default function ChannelView({
         .catch(() => {
           if (cancelled || attempt !== latest) return;
           pendingLiveRef.current = null;
-          // Une resynchro ratée laisse le fil tel quel ; à l'ouverture, on le signale.
-          if (!opened) setFailedChannelId(activeChannelId);
+          // Une resynchro ratée laisse le fil tel quel ; à l'ouverture, on le
+          // signale et on réessaie tout seul.
+          if (!opened) {
+            setFailedChannelId(activeChannelId);
+            retryTimer = setTimeout(load, Math.min(30_000, 2_000 * 2 ** failures++));
+          }
         });
     };
     load();
-    api.scheduled(activeChannelId).then((res: { scheduled: ScheduledMessage[] }) => {
-      if (!cancelled) setScheduled(res.scheduled);
-    });
+    api
+      .scheduled(activeChannelId)
+      .then((res: { scheduled: ScheduledMessage[] }) => {
+        if (!cancelled) setScheduled(res.scheduled);
+      })
+      // Secondaire : une panne ici ne doit pas laisser de rejet non traité.
+      .catch(() => {});
     socket?.emit("channel:join", activeChannelId);
     const onVisible = () => {
       if (document.visibilityState === "visible") load();
     };
+    // Appli de bureau : `visibilitychange` ne s'y déclenche jamais (le webview
+    // reste « visible » dans le tray) ; le retour de la fenêtre n'arrive que par
+    // `desktop:presence`. Sans lui, rien ne relançait un chargement resté en
+    // plan après une veille, un retour du tray ou un clic sur une notification —
+    // seul un changement de conversation ramenait le fil.
+    const onPresence = (e: Event) => {
+      const back = (e as CustomEvent<{ visible?: boolean; focused?: boolean }>).detail;
+      if (back?.visible && back.focused) load();
+    };
+    // Retour du réseau : inutile d'attendre le prochain essai.
+    const onOnline = () => load();
     socket?.on("connect", load);
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("desktop:presence", onPresence);
+    window.addEventListener("online", onOnline);
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       pendingLiveRef.current = null;
       socket?.off("connect", load);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("desktop:presence", onPresence);
+      window.removeEventListener("online", onOnline);
       // Vidé en QUITTANT le salon (et non à l'ouverture du suivant) : rouvert plus
       // tard — retour à la liste sur mobile puis le même salon —, il ne doit pas
       // réafficher son ancien fil, le temps d'un rendu, avant de recharger.
@@ -1581,7 +1615,7 @@ export default function ChannelView({
           )
         ) : failedChannelId === channel.id ? (
           <div className="text-center text-slate-500 mt-12 text-sm">
-            Impossible de charger les messages.{" "}
+            Impossible de charger les messages, nouvel essai automatique…{" "}
             <button
               type="button"
               onClick={() => setRetryKey((k) => k + 1)}

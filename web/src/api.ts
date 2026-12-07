@@ -98,42 +98,84 @@ interface RequestOptions {
   /** Corps sérialisé en JSON — sa forme est propre à chaque endpoint. */
   body?: unknown;
   auth?: boolean;
+  /** Délai maximal d'une lecture (GET), en ms ; sans effet sur les écritures. */
+  timeoutMs?: number;
+}
+
+// Délai maximal des lectures (GET). Sans lui, une connexion morte — réveil de
+// veille, changement de réseau, session TSE reprise, démarrage avant que le
+// réseau soit prêt — laisse `fetch` en attente plusieurs minutes : la
+// conversation restait sur « Chargement… » pour toujours. Même parade que
+// l'appli mobile (mobile/src/api.js, fetchWithTimeout). Les écritures n'en ont
+// pas : abandonnée côté client, une écriture peut avoir abouti côté serveur, et
+// la rejouer la ferait deux fois.
+export const GET_TIMEOUT_MS = 15_000;
+// Listes plus lourdes (fil d'une conversation, liste des conversations) : de
+// quoi passer sur un réseau lent avant de conclure à une panne.
+export const LIST_TIMEOUT_MS = 25_000;
+
+// Lecture abandonnée faute de réponse dans le délai : tracée (elle apparaît
+// dans les journaux joints aux signalements), puis rejetée comme une panne
+// réseau — les appelants la traitent déjà ainsi.
+function timeoutError(path: string, ms: number) {
+  logEvent("error", `API timeout GET ${path} after ${ms} ms`);
+  return Object.assign(new Error(`Le serveur ne répond pas (${Math.round(ms / 1000)} s).`), {
+    timeout: true,
+  });
 }
 
 async function request(
   path: string,
-  { method = "GET", body, auth = true }: RequestOptions = {}
+  { method = "GET", body, auth = true, timeoutMs }: RequestOptions = {}
 ) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (auth) {
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
-  let res;
+  // Le délai couvre la requête ET la lecture du corps : une réponse qui
+  // commence puis s'arrête au milieu reste, elle aussi, sans fin.
+  const limit = method === "GET" ? (timeoutMs ?? GET_TIMEOUT_MS) : 0;
+  const controller = limit ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), limit) : undefined;
+  const timedOut = () => !!controller?.signal.aborted;
   try {
-    res = await fetch(`${getApiBaseUrl()}${path}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch (e) {
-    // Transport failure (offline, DNS, CORS). Breadcrumb the method+path only —
-    // never the body — then rethrow for the caller to handle.
-    logEvent(
-      "error",
-      `API network error ${method} ${path}: ${(e as { message?: string } | null)?.message || e}`
-    );
-    throw e;
+    let res;
+    try {
+      res = await fetch(`${getApiBaseUrl()}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller?.signal,
+      });
+    } catch (e) {
+      if (timedOut()) throw timeoutError(path, limit);
+      // Transport failure (offline, DNS, CORS). Breadcrumb the method+path only —
+      // never the body — then rethrow for the caller to handle.
+      logEvent(
+        "error",
+        `API network error ${method} ${path}: ${(e as { message?: string } | null)?.message || e}`
+      );
+      throw e;
+    }
+    let text;
+    try {
+      text = await res.text();
+    } catch (e) {
+      if (timedOut()) throw timeoutError(path, limit);
+      throw e;
+    }
+    const data = text ? JSON.parse(text) : {};
+    if (!res.ok) {
+      const message = errorMessage(data.error, res.statusText);
+      logEvent("warn", `API ${res.status} ${method} ${path}${message ? ` (${message})` : ""}`);
+      // Le statut permet à l'appelant de distinguer un refus (401) d'une panne.
+      throw Object.assign(new Error(message), { data, status: res.status });
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
-  if (!res.ok) {
-    const message = errorMessage(data.error, res.statusText);
-    logEvent("warn", `API ${res.status} ${method} ${path}${message ? ` (${message})` : ""}`);
-    // Le statut permet à l'appelant de distinguer un refus (401) d'une panne.
-    throw Object.assign(new Error(message), { data, status: res.status });
-  }
-  return data;
 }
 
 export async function uploadFile(file: File | Blob) {
@@ -267,7 +309,7 @@ export const api = {
     if (q) params.set("q", q);
     if (channelId) params.set("channelId", channelId);
     if (limit) params.set("limit", String(limit));
-    return request(`/search?${params.toString()}`);
+    return request(`/search?${params.toString()}`, { timeoutMs: LIST_TIMEOUT_MS });
   },
   patchUser: (id: string, patch: unknown) =>
     request(`/auth/users/${encodeURIComponent(id)}`, { method: "PATCH", body: patch }),
@@ -288,7 +330,7 @@ export const api = {
       body: { enabled, start, end },
     }),
   listUsers: (q?: string) => request(`/users${q ? `?q=${encodeURIComponent(q)}` : ""}`),
-  listChannels: () => request("/channels"),
+  listChannels: () => request("/channels", { timeoutMs: LIST_TIMEOUT_MS }),
   createChannel: (body: unknown) => request("/channels", { method: "POST", body }),
   updateChannel: (id: string, patch: { name?: string; description?: string | null; isPrivate?: boolean }) =>
     request(`/channels/${encodeURIComponent(id)}`, { method: "PATCH", body: patch }),
@@ -327,7 +369,8 @@ export const api = {
   messages: (channelId: string, before?: string) =>
     request(
       `/channels/${channelId}/messages` +
-        (before ? `?before=${encodeURIComponent(before)}` : "")
+        (before ? `?before=${encodeURIComponent(before)}` : ""),
+      { timeoutMs: LIST_TIMEOUT_MS }
     ).then((d) => checkContract(MessagesResponseSchema, d, "GET /channels/:id/messages")),
   react: (id: string, emoji: string) =>
     request(`/channels/messages/${id}/reactions`, { method: "POST", body: { emoji } }),
@@ -398,7 +441,8 @@ export const api = {
   deleteBugReport: (id: string) =>
     request(`/bug-reports/${encodeURIComponent(id)}`, { method: "DELETE" }),
   // Onglet « Stockage » de l'administration (admins seulement).
-  storageStats: () => request("/uploads/storage"),
+  // Parcourt le disque côté serveur : plus long qu'une lecture ordinaire.
+  storageStats: () => request("/uploads/storage", { timeoutMs: 60_000 }),
   // GIF picker (GIPHY proxied server-side). Empty q → trending.
   gifSearch: ({ q = "", pos = 0 } = {}) => {
     const params = new URLSearchParams();

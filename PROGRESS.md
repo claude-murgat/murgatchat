@@ -2312,6 +2312,28 @@ dépendances relevées, aucune fonctionnalité nouvelle.
      point 196) et dépendances relevées (#533–#538, point 195). La prod passe de 1.6.23 à
      1.6.28 : les 1.6.24 à 1.6.26 ne touchaient que l'APK, la 1.6.27 que l'appli desktop.
 
+## Itération 2026-12-07 — conversation bloquée sur « Chargement… » (app de bureau)
+
+198. **Plus de conversation bloquée sur « Chargement… »** — signalé sur l'app de bureau
+     (Windows, Linux, et le TSE) : après une veille, au retour du tray, au clic sur une
+     notification ou au démarrage, la conversation restait vide (« Chargement… », ou « Failed
+     to fetch » au « Réessayer » sur le TSE) et ne se mettait plus à jour ; elle revenait en
+     changeant de conversation. Aucune perte de données. Causes : aucune lecture n'avait de délai
+     (une connexion morte laissait `fetch` en attente sans fin), l'erreur « Réessayer »
+     n'apparaissait que sur un échec, jamais sur une attente, et sous Tauri rien ne relançait le
+     chargement (`visibilitychange` ne s'y déclenche jamais ; seul `desktop:presence` signale le
+     retour de la fenêtre) ; un `setUser` (ne pas déranger, profil) pendant une coupure recréait
+     le socket, ce qui vidait le fil. Correctif (web, donc navigateur, PWA et bureau) :
+     `web/src/api.ts` — délai sur les GET (25 s pour le fil, la liste des conversations et la
+     recherche, 60 s pour l'onglet Stockage, 15 s sinon ; corps compris, tracé dans les journaux
+     des signalements), les écritures n'en ont pas ; `ChannelView` — à l'ouverture, nouvel essai
+     automatique (2 s → 30 s) après un échec, rechargement au retour de la fenêtre
+     (`desktop:presence` visible et active) et au retour du réseau (`online`) ; `App` — le socket
+     ne dépend plus que de l'identifiant de l'utilisateur, et la barre latérale se resynchronise
+     aussi sur `desktop:presence` et `online`. Tests : 3 cas e2e dans `sync.spec.js`, qui
+     échouent sur le code d'avant. Le TSE ne l'aura qu'après mise à jour de l'installation
+     commune par un admin (les comptes standard ne se mettent pas à jour eux-mêmes).
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier
