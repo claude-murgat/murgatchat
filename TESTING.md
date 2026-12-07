@@ -235,6 +235,22 @@ npx expo export --platform android   # ou --platform web ; échoue si le bundle 
 Smoke APK complet (build x86_64 hors chemin à espace, install émulateur `alarm_dev`,
 launch + login) : voir la recette dans [PROGRESS.md](PROGRESS.md) et le README.
 
+**Connexion Keycloak (Android).** Le retour du navigateur vers l'appli
+(`com.charlesmurgat.chat://sso?sso_login=…&sso_code=…`) n'a pas de test automatisé :
+il faut un vrai Android. Le côté serveur (adresse de retour Android comprise) est couvert
+par `server/test/http/sso.test.js`. Sur l'export web, on vérifie l'écran de connexion
+(bouton Keycloak seul quand le mot de passe est coupé, bouton + formulaire sinon), le
+lancement (`POST /auth/sso/start` avec `client: "android"`) et le bandeau « Relier mon
+compte Keycloak ». Sur un téléphone, avec un serveur où Keycloak est configuré :
+1. « Se connecter avec Keycloak » ouvre le navigateur ; après la connexion Keycloak,
+   l'appli revient au premier plan, connectée (pas de seconde instance de l'appli) ;
+2. idem après avoir forcé l'arrêt de l'appli pendant le passage dans le navigateur
+   (démarrage à froid : la connexion en attente est relue d'AsyncStorage) ;
+3. retour arrière depuis le navigateur sans se connecter : l'appli reste sur « Connexion
+   en cours dans ton navigateur… » ; « Annuler » l'efface et le bouton relance ;
+4. connexion par mot de passe coupée dans le panneau d'administration → seul le bouton
+   Keycloak reste.
+
 ---
 
 ## 4. Charge (k6)

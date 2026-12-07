@@ -333,6 +333,20 @@ export function ChatProvider({ children }) {
     setTypingByChannel({});
   }, []);
 
+  // Nouvelle session obtenue sans repasser par l'écran de connexion (bandeau
+  // « Relier mon compte Keycloak ») : même compte, seule la liaison temps réel
+  // repart, avec le nouveau jeton ; autre compte, tout est remis à zéro d'abord,
+  // comme à une déconnexion.
+  const replaceSession = useCallback(
+    async (token, u) => {
+      if (u.id !== user?.id) await logout();
+      else closeSocket();
+      await setToken(token);
+      setUser(u);
+    },
+    [user, logout]
+  );
+
   const value = {
     user,
     setUser,
@@ -355,6 +369,7 @@ export function ChatProvider({ children }) {
     dropChannel,
     login,
     logout,
+    replaceSession,
   };
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

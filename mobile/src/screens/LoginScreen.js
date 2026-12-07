@@ -13,6 +13,14 @@ import {
 } from "react-native";
 import { api, setToken, getApiBaseUrl, setApiBaseUrl, pingServer } from "../api";
 import { useChat } from "../ChatContext";
+import {
+  SSO_OFF,
+  fetchSsoConfig,
+  startSso,
+  cancelSso,
+  ssoRequestErrorMessage,
+  useSsoRedirect,
+} from "../sso";
 import { colors } from "../theme";
 
 export default function LoginScreen() {
@@ -44,6 +52,49 @@ export default function LoginScreen() {
   const [resetInfo, setResetInfo] = useState(null);
   const [resetChecking, setResetChecking] = useState(false);
   const [info, setInfo] = useState(null);
+
+  // Connexion Keycloak (src/sso.js) : proposée si le serveur courant l'annonce
+  // (GET /auth/sso/config). `passwordLogin` faux : un administrateur a coupé le
+  // mot de passe, seul le bouton Keycloak reste.
+  const [sso, setSso] = useState(SSO_OFF);
+  const [ssoBusy, setSsoBusy] = useState(false);
+  const [ssoWaiting, setSsoWaiting] = useState(false); // page Keycloak ouverte
+  const [ssoError, setSsoError] = useState(null);
+  const passwordAllowed = !sso.enabled || sso.passwordLogin;
+
+  // Relu à chaque changement d'adresse du serveur (même délai que /health).
+  useEffect(() => {
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      await setApiBaseUrl(serverUrl);
+      const cfg = await fetchSsoConfig();
+      if (!cancelled) setSso(cfg);
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [serverUrl]);
+
+  // Mot de passe coupé : plus d'inscription ni de réinitialisation à proposer.
+  useEffect(() => {
+    if (!passwordAllowed && mode !== "login") setMode("login");
+  }, [passwordAllowed, mode]);
+
+  // Retour de Keycloak (l'appli rouverte par com.charlesmurgat.chat://sso) :
+  // session enregistrée exactement comme après le mot de passe.
+  useSsoRedirect(async (result) => {
+    setSsoWaiting(false);
+    if (result.error) {
+      setMode("login");
+      setSsoError(result.error);
+      // L'échange a pu basculer sur le serveur qui avait lancé la connexion.
+      setServerUrl(getApiBaseUrl());
+      return;
+    }
+    await setToken(result.res.token);
+    login(result.res.user);
+  });
 
   // Debounced invitation lookup.
   // Skipped in bootstrap (no accounts → no invitations exist either).
@@ -137,6 +188,7 @@ export default function LoginScreen() {
     ? "Code expiré."
     : "Code introuvable.";
 
+  const ssoShown = mode === "login" && sso.enabled;
   const registerBlocked =
     mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk;
   const resetBlocked = mode === "reset" && !!resetCode.trim() && !resetOk;
@@ -160,6 +212,33 @@ export default function LoginScreen() {
     setMode(next);
   }
 
+  async function startKeycloak() {
+    const base = await setApiBaseUrl(serverUrl);
+    if (!base) {
+      Alert.alert("Serveur requis", "Indiquez l'adresse du serveur.");
+      return;
+    }
+    setServerUrl(base);
+    setSsoBusy(true);
+    setSsoError(null);
+    setInfo(null);
+    try {
+      await startSso();
+      setSsoWaiting(true);
+    } catch (err) {
+      // Coupée côté serveur depuis l'affichage : retour au seul mot de passe.
+      if (err?.message === "sso_disabled") setSso(SSO_OFF);
+      setSsoError(ssoRequestErrorMessage(err));
+    } finally {
+      setSsoBusy(false);
+    }
+  }
+
+  async function cancelKeycloak() {
+    await cancelSso();
+    setSsoWaiting(false);
+  }
+
   // Retry resuming the stored session after a "server unreachable" cold start.
   // On success ChatContext sets the user and this screen unmounts.
   async function retryConnect() {
@@ -180,6 +259,7 @@ export default function LoginScreen() {
     setServerUrl(base);
     setBusy(true);
     setInfo(null);
+    setSsoError(null);
     try {
       if (mode === "login") {
         const res = await api.login({ emailOrUsername, password });
@@ -220,6 +300,12 @@ export default function LoginScreen() {
         login(res.user);
       }
     } catch (err) {
+      if (err?.message === "password_login_disabled") {
+        // Coupé depuis le dernier affichage : on passe au seul bouton Keycloak.
+        setSso({ enabled: true, passwordLogin: false });
+        setSsoError("La connexion par mot de passe est désactivée : utilise Keycloak.");
+        return;
+      }
       Alert.alert("Erreur", err.message || "Échec");
     } finally {
       setBusy(false);
@@ -313,171 +399,214 @@ export default function LoginScreen() {
             </Text>
           )}
 
-          {mode === "login" && needsBootstrap && (
-            <View style={styles.bootstrapBox}>
-              <Text style={styles.bootstrapTitle}>Premier démarrage 🎉</Text>
-              <Text style={styles.bootstrapBody}>
-                Ce serveur n'a pas encore de compte. Créez le compte administrateur.
-              </Text>
-              <TouchableOpacity onPress={() => switchMode("register")}>
-                <Text style={styles.bootstrapLink}>Créer le compte admin</Text>
+          {mode === "login" && sso.enabled && (
+            <View style={styles.ssoBox}>
+              <Text style={styles.ssoHint}>Compte Charles Murgat</Text>
+              <TouchableOpacity
+                style={[styles.btn, ssoBusy && styles.btnDisabled]}
+                disabled={ssoBusy}
+                onPress={startKeycloak}
+                accessibilityRole="button"
+              >
+                <Text style={styles.btnText}>
+                  {ssoBusy ? "..." : "Se connecter avec Keycloak"}
+                </Text>
               </TouchableOpacity>
+              {ssoWaiting && (
+                <View style={styles.ssoWaitingRow}>
+                  <Text style={styles.ssoWaiting}>
+                    Connexion en cours dans ton navigateur…
+                  </Text>
+                  <TouchableOpacity onPress={cancelKeycloak} hitSlop={8}>
+                    <Text style={styles.ssoCancel}>Annuler</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           )}
-
-          {mode === "login" && (
-            <TextInput
-              style={styles.input}
-              placeholder="email ou nom d'utilisateur"
-              autoCapitalize="none"
-              value={emailOrUsername}
-              onChangeText={setEmailOrUsername}
-            />
+          {mode === "login" && ssoError && <Text style={styles.ssoError}>{ssoError}</Text>}
+          {mode === "login" && sso.enabled && passwordAllowed && (
+            <Text style={styles.ssoOr}>ou avec un mot de passe</Text>
           )}
 
-          {mode === "register" && (
+          {/* Tout ce qui passe par un mot de passe : masqué quand un administrateur
+              l'a coupé (connexion Keycloak seulement). */}
+          {passwordAllowed && (
             <>
-              {!needsBootstrap && (
+              {mode === "login" && needsBootstrap && (
+                <View style={styles.bootstrapBox}>
+                  <Text style={styles.bootstrapTitle}>Premier démarrage 🎉</Text>
+                  <Text style={styles.bootstrapBody}>
+                    Ce serveur n'a pas encore de compte. Créez le compte administrateur.
+                  </Text>
+                  <TouchableOpacity onPress={() => switchMode("register")}>
+                    <Text style={styles.bootstrapLink}>Créer le compte admin</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {mode === "login" && (
+                <TextInput
+                  style={styles.input}
+                  placeholder="email ou nom d'utilisateur"
+                  autoCapitalize="none"
+                  value={emailOrUsername}
+                  onChangeText={setEmailOrUsername}
+                />
+              )}
+
+              {mode === "register" && (
+                <>
+                  {!needsBootstrap && (
+                    <>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Code d'invitation"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        value={inviteCode}
+                        onChangeText={setInviteCode}
+                      />
+                      {inviteHint && (
+                        <Text
+                          style={[
+                            styles.serverStatus,
+                            { color: inviteOk ? "#16A34A" : colors.textMuted },
+                          ]}
+                        >
+                          {inviteHint}
+                        </Text>
+                      )}
+                    </>
+                  )}
+                  <TextInput
+                    style={[styles.input, inviteOk && styles.inputReadOnly]}
+                    placeholder="Email (ex. claude.murgat@exemple.fr)"
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    value={inviteOk ? invite.email : email}
+                    onChangeText={setEmail}
+                    editable={!inviteOk}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Nom affiché (ex. Claude Murgat)"
+                    value={displayName}
+                    onChangeText={setDisplayName}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Nom d'utilisateur (ex. claudem)"
+                    autoCapitalize="none"
+                    value={username}
+                    onChangeText={setUsername}
+                  />
+                </>
+              )}
+
+              {mode === "forgot" && (
+                <TextInput
+                  style={styles.input}
+                  placeholder="email ou nom d'utilisateur"
+                  autoCapitalize="none"
+                  value={forgotId}
+                  onChangeText={setForgotId}
+                />
+              )}
+
+              {mode === "reset" && (
                 <>
                   <TextInput
                     style={styles.input}
-                    placeholder="Code d'invitation"
+                    placeholder="Code de réinitialisation"
                     autoCapitalize="none"
                     autoCorrect={false}
-                    value={inviteCode}
-                    onChangeText={setInviteCode}
+                    value={resetCode}
+                    onChangeText={setResetCode}
                   />
-                  {inviteHint && (
+                  {resetHint && (
                     <Text
                       style={[
                         styles.serverStatus,
-                        { color: inviteOk ? "#16A34A" : colors.textMuted },
+                        { color: resetOk ? "#16A34A" : colors.textMuted },
                       ]}
                     >
-                      {inviteHint}
+                      {resetHint}
                     </Text>
                   )}
                 </>
               )}
-              <TextInput
-                style={[styles.input, inviteOk && styles.inputReadOnly]}
-                placeholder="Email (ex. claude.murgat@exemple.fr)"
-                autoCapitalize="none"
-                keyboardType="email-address"
-                value={inviteOk ? invite.email : email}
-                onChangeText={setEmail}
-                editable={!inviteOk}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Nom affiché (ex. Claude Murgat)"
-                value={displayName}
-                onChangeText={setDisplayName}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Nom d'utilisateur (ex. claudem)"
-                autoCapitalize="none"
-                value={username}
-                onChangeText={setUsername}
-              />
-            </>
-          )}
 
-          {mode === "forgot" && (
-            <TextInput
-              style={styles.input}
-              placeholder="email ou nom d'utilisateur"
-              autoCapitalize="none"
-              value={forgotId}
-              onChangeText={setForgotId}
-            />
-          )}
-
-          {mode === "reset" && (
-            <>
-              <TextInput
-                style={styles.input}
-                placeholder="Code de réinitialisation"
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={resetCode}
-                onChangeText={setResetCode}
-              />
-              {resetHint && (
-                <Text
-                  style={[
-                    styles.serverStatus,
-                    { color: resetOk ? "#16A34A" : colors.textMuted },
-                  ]}
-                >
-                  {resetHint}
-                </Text>
+              {mode !== "forgot" && (
+                <View style={styles.passwordRow}>
+                  <TextInput
+                    style={[styles.input, styles.passwordInput]}
+                    placeholder={mode === "reset" ? "Nouveau mot de passe" : "Mot de passe"}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    value={password}
+                    onChangeText={setPassword}
+                  />
+                  <TouchableOpacity
+                    style={styles.pwToggle}
+                    onPress={() => setShowPassword((s) => !s)}
+                    accessibilityLabel={
+                      showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
+                    }
+                  >
+                    <Text style={styles.pwToggleText}>
+                      {showPassword ? "Masquer" : "Afficher"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               )}
-            </>
-          )}
 
-          {mode !== "forgot" && (
-            <View style={styles.passwordRow}>
-              <TextInput
-                style={[styles.input, styles.passwordInput]}
-                placeholder={mode === "reset" ? "Nouveau mot de passe" : "Mot de passe"}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                value={password}
-                onChangeText={setPassword}
-              />
+              {info && <Text style={styles.infoLine}>{info}</Text>}
+
+              {/* Le bouton Keycloak est le principal quand il est proposé. */}
               <TouchableOpacity
-                style={styles.pwToggle}
-                onPress={() => setShowPassword((s) => !s)}
-                accessibilityLabel={
-                  showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
-                }
+                style={[
+                  styles.btn,
+                  ssoShown && styles.btnSecondary,
+                  (registerBlocked || resetBlocked) && styles.btnDisabled,
+                ]}
+                disabled={busy || registerBlocked || resetBlocked}
+                onPress={submit}
               >
-                <Text style={styles.pwToggleText}>
-                  {showPassword ? "Masquer" : "Afficher"}
+                <Text style={[styles.btnText, ssoShown && styles.btnSecondaryText]}>
+                  {busy ? "..." : buttonLabel}
                 </Text>
               </TouchableOpacity>
-            </View>
-          )}
 
-          {info && <Text style={styles.infoLine}>{info}</Text>}
-
-          <TouchableOpacity
-            style={[styles.btn, (registerBlocked || resetBlocked) && styles.btnDisabled]}
-            disabled={busy || registerBlocked || resetBlocked}
-            onPress={submit}
-          >
-            <Text style={styles.btnText}>{busy ? "..." : buttonLabel}</Text>
-          </TouchableOpacity>
-
-          {mode === "login" && (
-            <>
-              {!needsBootstrap && (
-                <TouchableOpacity onPress={() => switchMode("register")}>
-                  <Text style={styles.link}>J'ai une invitation — s'inscrire</Text>
+              {mode === "login" && (
+                <>
+                  {!needsBootstrap && (
+                    <TouchableOpacity onPress={() => switchMode("register")}>
+                      <Text style={styles.link}>J'ai une invitation — s'inscrire</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity onPress={() => switchMode("forgot")}>
+                    <Text style={styles.link}>Mot de passe oublié ?</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+              {mode === "register" && (
+                <TouchableOpacity onPress={() => switchMode("login")}>
+                  <Text style={styles.link}>Déjà un compte ? Se connecter</Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity onPress={() => switchMode("forgot")}>
-                <Text style={styles.link}>Mot de passe oublié ?</Text>
-              </TouchableOpacity>
-            </>
-          )}
-          {mode === "register" && (
-            <TouchableOpacity onPress={() => switchMode("login")}>
-              <Text style={styles.link}>Déjà un compte ? Se connecter</Text>
-            </TouchableOpacity>
-          )}
-          {(mode === "forgot" || mode === "reset") && (
-            <>
-              {mode === "forgot" && (
-                <TouchableOpacity onPress={() => switchMode("reset")}>
-                  <Text style={styles.link}>J'ai déjà un code — réinitialiser</Text>
-                </TouchableOpacity>
+              {(mode === "forgot" || mode === "reset") && (
+                <>
+                  {mode === "forgot" && (
+                    <TouchableOpacity onPress={() => switchMode("reset")}>
+                      <Text style={styles.link}>J'ai déjà un code — réinitialiser</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity onPress={() => switchMode("login")}>
+                    <Text style={styles.link}>Retour à la connexion</Text>
+                  </TouchableOpacity>
+                </>
               )}
-              <TouchableOpacity onPress={() => switchMode("login")}>
-                <Text style={styles.link}>Retour à la connexion</Text>
-              </TouchableOpacity>
             </>
           )}
         </View>
@@ -619,6 +748,36 @@ const styles = StyleSheet.create({
   },
   btnDisabled: { opacity: 0.6 },
   btnText: { color: colors.white, fontWeight: "600" },
+  btnSecondary: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.aubergine,
+  },
+  btnSecondaryText: { color: colors.aubergine },
+  ssoBox: { marginTop: 4, marginBottom: 4 },
+  ssoHint: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.textMuted,
+    marginBottom: 4,
+  },
+  ssoWaitingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 10,
+  },
+  ssoWaiting: { flex: 1, fontSize: 13, color: colors.textMuted },
+  ssoCancel: { color: colors.aubergine, fontWeight: "700", fontSize: 13 },
+  ssoError: { color: "#DC2626", fontSize: 13, marginTop: 10 },
+  ssoOr: {
+    textAlign: "center",
+    color: colors.textMuted,
+    fontSize: 12,
+    marginTop: 14,
+    marginBottom: 10,
+  },
   link: {
     color: colors.aubergine,
     textAlign: "center",

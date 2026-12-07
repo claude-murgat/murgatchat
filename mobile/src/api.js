@@ -180,6 +180,17 @@ export const api = {
   register: (body) => request("/auth/register", { method: "POST", body, auth: false }),
   login: (body) => request("/auth/login", { method: "POST", body, auth: false }),
   me: () => request("/auth/me"),
+  // Connexion Keycloak (SSO) : déroulé dans src/sso.js. `config` dit si le
+  // serveur la propose et si le mot de passe reste permis (valeur effective).
+  ssoConfig: () => request("/auth/sso/config", { auth: false }),
+  ssoStart: (returnTo, client) =>
+    request("/auth/sso/start", { method: "POST", body: { returnTo, client }, auth: false }),
+  ssoExchange: (loginId, code, secret) =>
+    request("/auth/sso/exchange", {
+      method: "POST",
+      body: { loginId, code, secret },
+      auth: false,
+    }),
   version: () => request("/version", { auth: false }),
   updateProfile: (body) => request("/auth/me", { method: "PATCH", body }),
   forgotPassword: (emailOrUsername) =>
