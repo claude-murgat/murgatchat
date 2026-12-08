@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import type { Invitation, Prisma, User } from "@prisma/client";
+import type { Server } from "socket.io";
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -13,6 +14,7 @@ import { verifyReadToken } from "../pushReadToken.ts";
 import { revokeUserSessions } from "../socket.ts";
 import { purgeUser } from "../userPurge.ts";
 import { BOT_USERNAME, leavePipelineChannel } from "../notify.ts";
+import { passwordLoginEnabled } from "../sso.ts";
 
 const router = Router();
 
@@ -20,6 +22,62 @@ const palette = [
   "#4A154B", "#1264A3", "#2BAC76", "#E01E5A",
   "#ECB22E", "#36C5F0", "#8E44AD", "#16A085",
 ];
+
+// Création d'un compte, commune à l'inscription (/auth/register) et à la
+// première connexion Keycloak (routes/sso.ts). `db` peut être une transaction.
+// `bootstrap` = premier compte de la base : admin ET propriétaire.
+// `lastLoginMethod` null : pas encore de connexion (Keycloak la note à
+// l'échange du code, quand une session est vraiment ouverte).
+export function createAccount(
+  db: Prisma.TransactionClient,
+  data: {
+    email: string;
+    username: string;
+    displayName: string;
+    passwordHash: string | null;
+    keycloakSub?: string;
+    isAdmin?: boolean;
+    lastLoginMethod: "password" | "keycloak" | null;
+  },
+  bootstrap: boolean
+) {
+  const { isAdmin, ...rest } = data;
+  return db.user.create({
+    data: {
+      ...rest,
+      avatarColor: palette[Math.floor(Math.random() * palette.length)],
+      // Les comptes suivants (invitation, Keycloak) sont de simples membres,
+      // sauf rôle d'admin donné par Keycloak.
+      isAdmin: bootstrap || !!isAdmin,
+      isOwner: bootstrap,
+      lastLoginAt: rest.lastLoginMethod ? new Date() : null,
+    },
+  });
+}
+
+// Ce qui suit la création d'un compte, HORS transaction (diffusion temps réel) :
+// « Général », puis « Mes notes » d'office.
+export async function welcomeAccount(io: Server | null | undefined, userId: string) {
+  const def = await prisma.channel.findFirst({ where: { isDefault: true } });
+  if (def) {
+    await prisma.membership
+      .create({ data: { userId, channelId: def.id } })
+      .catch(() => {});
+    await broadcastMembers(io, def.id);
+  }
+  // « Mes notes » d'office, après « Général » qui reste sa première conversation.
+  await ensureSelfDm(io, userId);
+}
+
+// Connexion par mot de passe coupée depuis le panneau d'admin (Keycloak seul,
+// routes/sso.ts) : tout ce qui crée, vérifie ou réinitialise un mot de passe est
+// refusé. Sans Keycloak configuré, toujours permise (voir passwordLoginEnabled).
+async function requirePasswordLogin(_req: Request, res: Response, next: NextFunction) {
+  if (!(await passwordLoginEnabled())) {
+    return res.status(403).json({ error: "password_login_disabled" });
+  }
+  next();
+}
 
 // User-facing messages are in French and specific: on a validation failure the
 // client extracts them from the flatten() payload and shows them as-is, so a
@@ -57,7 +115,7 @@ const registerSchema = z.object({
   token: z.string().optional(), // invitation token
 });
 
-router.post("/register", async (req, res) => {
+router.post("/register", requirePasswordLogin, async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const { email, username, displayName, password, token: inviteToken } = parsed.data;
@@ -87,20 +145,13 @@ router.post("/register", async (req, res) => {
   if (existing) return res.status(409).json({ error: "email_or_username_taken" });
 
   const passwordHash = await bcrypt.hash(password, 10);
-  const color = palette[Math.floor(Math.random() * palette.length)];
-  const user = await prisma.user.create({
-    data: {
-      email,
-      username,
-      displayName,
-      passwordHash,
-      avatarColor: color,
-      // Bootstrap = first account on a fresh deploy = admin AND owner.
-      // Subsequent accounts (registered via invitation) are plain members.
-      isAdmin: isBootstrap,
-      isOwner: isBootstrap,
-    },
-  });
+  // Bootstrap = first account on a fresh deploy = admin AND owner.
+  // Subsequent accounts (registered via invitation) are plain members.
+  const user = await createAccount(
+    prisma,
+    { email, username, displayName, passwordHash, lastLoginMethod: "password" },
+    isBootstrap
+  );
 
   if (invitation) {
     await prisma.invitation.update({
@@ -109,18 +160,10 @@ router.post("/register", async (req, res) => {
     });
   }
 
-  const def = await prisma.channel.findFirst({ where: { isDefault: true } });
-  if (def) {
-    await prisma.membership
-      .create({ data: { userId: user.id, channelId: def.id } })
-      .catch(() => {});
-    await broadcastMembers(req.io, def.id);
-  }
-  // « Mes notes » d'office, après « Général » qui reste sa première conversation.
-  await ensureSelfDm(req.io, user.id);
+  await welcomeAccount(req.io, user.id);
 
   const authToken = signToken(user);
-  res.json({ token: authToken, user: publicUser(user) });
+  res.json({ token: authToken, user: accountUser(user) });
 });
 
 const loginSchema = z.object({
@@ -128,7 +171,7 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-router.post("/login", async (req, res) => {
+router.post("/login", requirePasswordLogin, async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const { emailOrUsername, password } = parsed.data;
@@ -138,21 +181,26 @@ router.post("/login", async (req, res) => {
   const user = await prisma.user.findFirst({
     where: { OR: [{ email: id }, { username: id }] },
   });
-  if (!user) return res.status(401).json({ error: "invalid_credentials" });
+  // Compte sans mot de passe local (créé par Keycloak) : même erreur.
+  if (!user || !user.passwordHash) return res.status(401).json({ error: "invalid_credentials" });
 
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) return res.status(401).json({ error: "invalid_credentials" });
   // Soft-deleted account: same error as a wrong password (no enumeration).
   if (user.status === "disabled") return res.status(401).json({ error: "invalid_credentials" });
 
-  const token = signToken(user);
-  res.json({ token, user: publicUser(user) });
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: { lastLoginAt: new Date(), lastLoginMethod: "password" },
+  });
+  const token = signToken(updated);
+  res.json({ token, user: accountUser(updated) });
 });
 
 router.get("/me", requireAuth, async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: req.userId } });
   if (!user) return res.status(404).json({ error: "not_found" });
-  res.json({ user: publicUser(user) });
+  res.json({ user: accountUser(user) });
 });
 
 // Profile update: change displayName and/or password. Password change requires
@@ -182,15 +230,22 @@ router.patch("/me", requireAuth, async (req, res) => {
   const data: Prisma.UserUpdateInput = {};
   if (displayName !== undefined) data.displayName = displayName;
   if (newPassword) {
+    // Le nom affiché reste modifiable quand la connexion par mot de passe est
+    // coupée ; le mot de passe, non.
+    if (!(await passwordLoginEnabled())) {
+      return res.status(403).json({ error: "password_login_disabled" });
+    }
+    // Pas de mot de passe local (compte créé par Keycloak) : rien à comparer.
     // `currentPassword` est forcément renseigné ici : le refine du schéma impose
     // `!d.newPassword || !!d.currentPassword`. TypeScript ne peut pas relier les
     // deux champs, d'où l'assertion (aucun effet à l'exécution).
-    const ok = await bcrypt.compare(currentPassword as string, user.passwordHash);
+    const ok =
+      !!user.passwordHash && (await bcrypt.compare(currentPassword as string, user.passwordHash));
     if (!ok) return res.status(403).json({ error: "invalid_current_password" });
     data.passwordHash = await bcrypt.hash(newPassword, 10);
   }
   const updated = await prisma.user.update({ where: { id: user.id }, data });
-  res.json({ user: publicUser(updated) });
+  res.json({ user: accountUser(updated) });
 });
 
 // --- Password reset ---------------------------------------------------------
@@ -199,7 +254,7 @@ router.patch("/me", requireAuth, async (req, res) => {
 const RESET_TTL_MS = 60 * 60 * 1000;
 const forgotSchema = z.object({ emailOrUsername: z.string().min(1) });
 
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", requirePasswordLogin, async (req, res) => {
   const parsed = forgotSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const id = parsed.data.emailOrUsername.trim();
@@ -256,7 +311,7 @@ const resetSchema = z.object({
   password: z.string().min(6).max(200),
 });
 
-router.post("/reset-password", async (req, res) => {
+router.post("/reset-password", requirePasswordLogin, async (req, res) => {
   const parsed = resetSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const { token, password } = parsed.data;
@@ -272,11 +327,14 @@ router.post("/reset-password", async (req, res) => {
     prisma.passwordReset.deleteMany({
       where: { userId: row.userId, usedAt: null, NOT: { id: row.id } },
     }),
-    prisma.user.update({ where: { id: row.userId }, data: { passwordHash } }),
+    prisma.user.update({
+      where: { id: row.userId },
+      data: { passwordHash, lastLoginAt: new Date(), lastLoginMethod: "password" },
+    }),
   ]);
   // Auto-login after a successful reset so the user lands in the app.
   const authToken = signToken(user);
-  res.json({ token: authToken, user: publicUser(user) });
+  res.json({ token: authToken, user: accountUser(user) });
 });
 
 function maskEmail(email: string) {
@@ -296,7 +354,7 @@ router.post("/dnd", requireAuth, async (req, res) => {
     where: { id: req.userId },
     data: { dndUntil },
   });
-  res.json({ user: publicUser(user) });
+  res.json({ user: accountUser(user) });
 });
 
 router.post("/dnd-schedule", requireAuth, async (req, res) => {
@@ -313,7 +371,7 @@ router.post("/dnd-schedule", requireAuth, async (req, res) => {
       dndEnd: enabled ? end : null,
     },
   });
-  res.json({ user: publicUser(user) });
+  res.json({ user: accountUser(user) });
 });
 
 router.post("/push-token", requireAuth, async (req, res) => {
@@ -444,7 +502,8 @@ router.post("/web-push/read-state", async (req, res) => {
 // lisent passent par `requireAdmin`.
 type AdminExtras = { adminUser: User };
 
-function requireAdmin(req: Request, res: Response, next: NextFunction) {
+// Exporté : les routes d'admin de la connexion Keycloak (routes/sso.ts).
+export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   if (!req.user?.isAdmin) return res.status(403).json({ error: "admin_required" });
   // Back-compat with older code that read req.adminUser.
   (req as typeof req & AdminExtras).adminUser = req.user;
@@ -460,7 +519,10 @@ const inviteSchema = z.object({ email: z.string().email() });
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Admin-only: create an invitation for an email and send it (link + code).
-router.post("/invitations", requireAuth, requireAdmin, async (req, res) => {
+// Connexion par mot de passe coupée (Keycloak seul) : refusé, l'invitation ne
+// mènerait qu'à une inscription par mot de passe elle-même refusée ; les
+// comptes viennent alors de Keycloak (première connexion).
+router.post("/invitations", requireAuth, requireAdmin, requirePasswordLogin, async (req, res) => {
   const parsed = inviteSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const email = parsed.data.email.toLowerCase();
@@ -552,7 +614,7 @@ router.get("/users", requireAuth, requireAdmin, async (req, res) => {
   ]);
 
   res.json({
-    users: users.map(publicUser),
+    users: users.map(accountUser),
     total,
     page,
     pageSize,
@@ -624,7 +686,7 @@ router.patch("/users/:id", requireAuth, requireAdmin, async (req, res) => {
   }
   // Rétrogradé : le salon du pipeline (réservé aux admins) lui est retiré tout de suite.
   if (isAdmin === false) await leavePipelineChannel(req.io, updated.id);
-  res.json({ user: publicUser(updated) });
+  res.json({ user: accountUser(updated) });
 });
 
 // Admin-only: PERMANENT deletion — same permissions as disabling, of which it is
@@ -680,7 +742,7 @@ router.post("/transfer-ownership", requireAuth, requireOwner, async (req, res) =
       data: { isOwner: true, isAdmin: true },
     }),
   ]);
-  res.json({ newOwner: publicUser(newOwner) });
+  res.json({ newOwner: accountUser(newOwner) });
 });
 
 // Self-heal an existing deployment where someone is admin but nobody is owner.
@@ -755,6 +817,8 @@ function serializeInvitation(inv: Invitation) {
   };
 }
 
+// Ce que les AUTRES voient d'un compte : membres d'un salon, auteurs des
+// messages, annuaire des sélecteurs de personnes (routes/channels.ts, users.ts).
 export function publicUser(u: User) {
   return {
     id: u.id,
@@ -769,6 +833,20 @@ export function publicUser(u: User) {
     dndScheduleEnabled: u.dndScheduleEnabled,
     dndStart: u.dndStart,
     dndEnd: u.dndEnd,
+  };
+}
+
+// Ce que le titulaire du compte (et les admins) en voient — toutes les réponses
+// de /auth/* : publicUser + l'état de connexion (bascule vers Keycloak). Jamais
+// `keycloakSub` ni une empreinte ; et rien de tout ça chez les autres membres,
+// pour qui « qui a encore un mot de passe » n'a pas à circuler.
+export function accountUser(u: User) {
+  return {
+    ...publicUser(u),
+    ssoLinked: u.keycloakSub !== null,
+    hasPassword: u.passwordHash !== null,
+    lastLoginAt: u.lastLoginAt,
+    lastLoginMethod: u.lastLoginMethod,
   };
 }
 

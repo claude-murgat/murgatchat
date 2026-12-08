@@ -41,6 +41,15 @@ export function getSocket(token: string): Socket {
   return socket;
 }
 
+// Nouveau jeton pour le MÊME compte (« Relier mon compte Keycloak » depuis
+// l'app de bureau) : socket.io renvoie `auth` à chaque reconnexion. Sans ceci,
+// il garderait l'ancien jeton, refusé à son expiration (« unauthorized »), ce
+// qui fermerait la session alors que le nouveau jeton est encore valide.
+// Recréer le socket, lui, rechargerait la conversation ouverte.
+export function setSocketToken(token: string) {
+  if (socket) socket.auth = { ...(socket.auth as Record<string, unknown>), token };
+}
+
 export function closeSocket() {
   if (socket) {
     socket.disconnect();

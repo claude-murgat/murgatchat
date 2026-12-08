@@ -83,6 +83,25 @@ services:
       CLAUDE_HELPER_TOKEN: ${CLAUDE_HELPER_TOKEN:-}
       CLAUDE_CALLBACK_TOKEN: ${CLAUDE_CALLBACK_TOKEN:-}
       CLAUDE_EXPERTS: ${CLAUDE_EXPERTS:-supervision}
+      # Connexion Keycloak (SSO, docs/keycloak.md). Les cinq premières sont
+      # requises ; l'une vide = connexion Keycloak off (mot de passe seul, comme
+      # avant). Le serveur est le seul client Keycloak ; seule adresse de retour
+      # à enregistrer chez Keycloak : KEYCLOAK_REDIRECT_URI. Voir .env.example.
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-}
+      KEYCLOAK_REDIRECT_URI: ${KEYCLOAK_REDIRECT_URI:-}
+      # Adresse de Keycloak vue par le serveur (jetons, clés, annuaire) ; vide = KEYCLOAK_URL.
+      KEYCLOAK_INTERNAL_URL: ${KEYCLOAK_INTERNAL_URL:-}
+      # Rôles Keycloak qui rendent admin du chat ; vide = « admin-apps <client>:admin ».
+      KEYCLOAK_ADMIN_ROLES: ${KEYCLOAK_ADMIN_ROLES:-}
+      KEYCLOAK_TRUST_UNVERIFIED_EMAIL: ${KEYCLOAK_TRUST_UNVERIFIED_EMAIL:-}
+      # Autres origines web acceptées en retour de connexion, en plus d'APP_URL.
+      SSO_RETURN_ORIGINS: ${SSO_RETURN_ORIGINS:-}
+      # Secours (panne de Keycloak) : 1 = connexion par mot de passe toujours
+      # permise, quel que soit le réglage du panneau d'admin.
+      PASSWORD_LOGIN_FORCE: ${PASSWORD_LOGIN_FORCE:-}
     ports:
       - "4000:4000"
     volumes:

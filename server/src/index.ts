@@ -6,6 +6,7 @@ import express from "express";
 import helmet from "helmet";
 import cors from "cors";
 import authRouter, { ensureOwner, ensureLowercaseIdentifiers } from "./routes/auth.ts";
+import ssoRouter from "./routes/sso.ts";
 import usersRouter from "./routes/users.ts";
 import channelsRouter, {
   ensureDefaultChannel,
@@ -94,6 +95,8 @@ export function createServer() {
   app.get("/version", (_req, res) => {
     res.json({ version: CLIENT_VERSION, downloadUrl: DOWNLOAD_URL });
   });
+  // Connexion Keycloak (SSO) : /auth/sso/config, start, callback, exchange…
+  app.use("/auth/sso", ssoRouter);
   app.use("/auth", authRouter);
   app.use("/users", usersRouter);
   app.use("/channels", channelsRouter);
