@@ -309,6 +309,13 @@ jeton de la session). Sur un téléphone, avec un serveur où Keycloak est confi
    Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié… »,
    on reste connecté au même compte (pas de déconnexion, aucun compte créé) ; avec la
    bonne adresse : même compte, historique gardé, le bandeau disparaît.
+7. « Relier mon compte Keycloak » puis ✕ aussitôt (réseau lent) : le bandeau disparaît
+   et le navigateur ne s'ouvre pas ; s'il s'était déjà ouvert, finir la connexion
+   Keycloak ramène à l'appli sans rien changer.
+8. « Se connecter avec Keycloak », retour arrière, puis connexion par mot de passe ;
+   finir ensuite la connexion Keycloak restée ouverte dans le navigateur : l'appli
+   revient sans message ni changement de compte, et le serveur ne reçoit aucun
+   `POST /auth/sso/exchange` (idem après une déconnexion pendant une liaison).
 
 ---
 

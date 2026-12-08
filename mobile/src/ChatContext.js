@@ -11,6 +11,7 @@ import { getSocket, closeSocket } from "./socket";
 import { clearMessageCache } from "./messageCache";
 import { registerForPush } from "./push";
 import { setLogContext, logEvent } from "./logbuffer";
+import { cancelSso } from "./sso";
 
 const ChatContext = createContext(null);
 
@@ -317,9 +318,16 @@ export function ChatProvider({ children }) {
       activeChannelIdRef.current = null;
   }, []);
 
-  const login = useCallback((u) => setUser(u), []);
+  // Session ouverte (mot de passe, inscription, réinitialisation, Keycloak) ou
+  // fermée : une connexion Keycloak encore en attente est abandonnée, son retour
+  // sera ignoré. Elle ne survit pas à l'écran ou à la session qui l'a lancée.
+  const login = useCallback((u) => {
+    cancelSso();
+    setUser(u);
+  }, []);
 
   const logout = useCallback(async () => {
+    await cancelSso();
     await setToken(null);
     closeSocket();
     clearMessageCache();

@@ -19,7 +19,10 @@ import { logEvent } from "./logbuffer";
 // `link: true` et le jeton de la session ; le serveur ne peut alors mener qu'à
 // CE compte (sinon sso_error=email_mismatch ou conflict), et l'appli le revérifie
 // après l'échange (linkUserId de la connexion en attente) : jamais de bascule
-// vers un autre compte du chat.
+// vers un autre compte du chat. Chaque écran n'échange que ce qu'il a lancé :
+// l'écran de connexion une connexion sans liaison, le bandeau la liaison de son
+// compte (completeSso). Une connexion en attente ne survit pas à la session qui
+// l'a lancée : ouverture de session et déconnexion l'abandonnent (ChatContext).
 export const SSO_RETURN_TO = "com.charlesmurgat.chat://sso";
 const PENDING_KEY = "chat_sso_pending";
 // Connexion en attente gardée 15 min au plus. Le serveur accepte le retour de
@@ -203,14 +206,25 @@ export async function cancelSso() {
 // session en cours, envoyé au serveur avec son jeton (`link: true`), et le seul
 // compte que completeSso acceptera au retour. Sans `link` (écran de connexion) :
 // connexion ordinaire, sans jeton.
-export async function startSso({ link } = {}) {
+// `signal` (AbortSignal) : lancement abandonné (✕ du bandeau, écran quitté),
+// vérifié après /start puis juste avant d'ouvrir le navigateur. Abandonné, rien
+// ne reste en attente (cancelSso), le navigateur ne s'ouvre pas, et la promesse
+// est rejetée (`aborted`). Abandonné pendant l'ouverture même du navigateur :
+// à l'appelant de revérifier `signal.aborted` au retour (cancelSso).
+export async function startSso({ link, signal } = {}) {
   if (link !== undefined && (typeof link !== "string" || !link)) {
     throw new Error("server_error");
   }
+  const stopIfAborted = async () => {
+    if (!signal?.aborted) return;
+    await cancelSso();
+    throw Object.assign(new Error("aborted"), { aborted: true });
+  };
   const apiBase = getApiBaseUrl();
   const { url, loginId, secret } = await api.ssoStart(SSO_RETURN_TO, "android", {
     link: !!link,
   });
+  await stopIfAborted();
   // Seule une page web s'ouvre ici, jamais un autre schéma (intent:, etc.).
   if (typeof url !== "string" || !/^https?:\/\//i.test(url) || !loginId || !secret) {
     throw new Error("server_error");
@@ -220,6 +234,7 @@ export async function startSso({ link } = {}) {
   try {
     await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(pending));
   } catch {}
+  await stopIfAborted();
   logEvent("info", link ? "sso: liaison Keycloak lancée" : "sso: connexion Keycloak lancée");
   await Linking.openURL(url);
 }
@@ -231,12 +246,25 @@ export async function startSso({ link } = {}) {
 // quitte alors « Connexion en cours… »). Liaison (linkUserId) revenue avec la
 // session d'un AUTRE compte : { error } (email_mismatch), la session obtenue est
 // abandonnée — garde-fou, le serveur le refuse déjà.
-export async function completeSso(url) {
+// `link` : identifiant du compte de la session de l'écran qui écoute (bandeau),
+// comme pour startSso ; absent sur l'écran de connexion. Seule une connexion
+// lancée dans ce même cadre est échangée : liaison de CE compte pour le bandeau,
+// connexion sans liaison pour l'écran de connexion. Autrement (connexion de
+// l'écran de connexion revenue sur le bandeau, liaison d'un autre compte…) :
+// null, sans échange ni message ; le code n'est pas consommé et la connexion
+// reste en attente pour l'écran qui l'a lancée (retour relu par getInitialURL
+// après un démarrage à froid), jusqu'à son abandon ou son expiration.
+export async function completeSso(url, { link } = {}) {
   const r = parseSsoRedirect(url);
   if (!r || handled.has(r.login)) return null;
   handled.add(r.login);
   const p = await readPending();
   if (!p || p.loginId !== r.login) return null;
+  if ((p.linkUserId || "") !== (link || "")) {
+    handled.delete(r.login);
+    logEvent("warn", "sso: retour d'une connexion lancée ailleurs, ignoré ici");
+    return null;
+  }
   // Usage unique, réussite ou non.
   await cancelSso();
   if (!(Date.now() - Number(p.startedAt) < PENDING_TTL_MS)) {
@@ -265,14 +293,17 @@ export async function completeSso(url) {
 
 // Écoute les retours de Keycloak, à chaud (évènement « url » : l'appli était
 // ouverte) comme à froid (getInitialURL : Android a relancé l'appli). `onResult`
-// reçoit { res } ou { error } (voir completeSso).
-export function useSsoRedirect(onResult) {
+// reçoit { res } ou { error } (voir completeSso). `link` : compte de la session
+// (bandeau), voir completeSso.
+export function useSsoRedirect(onResult, { link } = {}) {
   const cb = useRef(onResult);
   cb.current = onResult;
+  const linkRef = useRef(link);
+  linkRef.current = link;
   useEffect(() => {
     let alive = true;
     const handle = async (url) => {
-      const result = await completeSso(url);
+      const result = await completeSso(url, { link: linkRef.current });
       if (alive && result) cb.current(result);
     };
     const sub = Linking.addEventListener("url", (e) => handle(e?.url));

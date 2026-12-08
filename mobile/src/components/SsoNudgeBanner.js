@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useChat } from "../ChatContext";
@@ -22,7 +22,8 @@ const DISMISS_MS = 7 * 24 * 60 * 60 * 1000;
 // même compte. Si l'adresse de Keycloak est différente, rien n'est créé ni
 // changé : le serveur refuse (email_mismatch), la session actuelle reste et le
 // message s'affiche ici. Jamais de bascule vers un autre compte (completeSso et
-// replaceSession le revérifient). Masquable 7 jours.
+// replaceSession le revérifient). Masquable 7 jours : ✕ abandonne aussi la
+// liaison, même encore en cours de lancement (le navigateur ne s'ouvre pas).
 // Monté pour tout utilisateur connecté (App.js), même masqué : c'est lui qui
 // reçoit le retour de Keycloak d'une liaison lancée ici.
 export default function SsoNudgeBanner() {
@@ -33,6 +34,10 @@ export default function SsoNudgeBanner() {
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false); // page Keycloak ouverte
   const [error, setError] = useState(null);
+  // Lancement en cours (startSso) : interrompu par ✕ ou par la déconnexion.
+  const starting = useRef(null);
+
+  useEffect(() => () => starting.current?.abort(), []);
 
   useEffect(() => {
     let alive = true;
@@ -48,16 +53,20 @@ export default function SsoNudgeBanner() {
     };
   }, []);
 
-  useSsoRedirect(async (result) => {
-    setWaiting(false);
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-    // Session d'un autre compte (garde-fou) : refusée, l'actuelle reste.
-    const replaced = await replaceSession(result.res.token, result.res.user);
-    setError(replaced ? null : ssoErrorMessage("email_mismatch"));
-  });
+  // Seule la liaison de CE compte, lancée ici, est échangée (completeSso).
+  useSsoRedirect(
+    async (result) => {
+      setWaiting(false);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      // Session d'un autre compte (garde-fou) : refusée, l'actuelle reste.
+      const replaced = await replaceSession(result.res.token, result.res.user);
+      setError(replaced ? null : ssoErrorMessage("email_mismatch"));
+    },
+    { link: user?.id }
+  );
 
   const needed = user?.lastLoginMethod === "password" || user?.ssoLinked === false;
   // Une erreur reste affichée même si le compte n'a plus besoin du rappel.
@@ -65,14 +74,23 @@ export default function SsoNudgeBanner() {
 
   async function link() {
     if (!user?.id) return;
+    const controller = new AbortController();
+    starting.current?.abort();
+    starting.current = controller;
     setBusy(true);
     setError(null);
     try {
-      await startSso({ link: user.id });
+      await startSso({ link: user.id, signal: controller.signal });
+      // ✕ pendant l'ouverture du navigateur : la liaison n'est plus attendue.
+      if (controller.signal.aborted) {
+        await cancelSso();
+        return;
+      }
       setWaiting(true);
     } catch (e) {
-      setError(ssoRequestErrorMessage(e));
+      if (!controller.signal.aborted) setError(ssoRequestErrorMessage(e));
     } finally {
+      if (starting.current === controller) starting.current = null;
       setBusy(false);
     }
   }
@@ -85,7 +103,10 @@ export default function SsoNudgeBanner() {
   async function dismiss() {
     setDismissed(true);
     setError(null);
-    if (waiting) await cancel();
+    // Liaison en cours de lancement (startSso s'arrête avant d'ouvrir le
+    // navigateur) ou page Keycloak ouverte : abandonnée dans les deux cas.
+    starting.current?.abort();
+    await cancel();
     try {
       await AsyncStorage.setItem(DISMISS_KEY, String(Date.now()));
     } catch {}

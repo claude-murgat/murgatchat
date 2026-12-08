@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -67,6 +67,10 @@ export default function LoginScreen() {
   const [ssoBusy, setSsoBusy] = useState(false);
   const [ssoWaiting, setSsoWaiting] = useState(false); // page Keycloak ouverte
   const [ssoError, setSsoError] = useState(null);
+  // Lancement en cours (startSso) : interrompu si l'écran est quitté entre-temps
+  // (session ouverte par mot de passe) ; le navigateur ne s'ouvre alors pas.
+  const ssoStarting = useRef(null);
+  useEffect(() => () => ssoStarting.current?.abort(), []);
   const passwordAllowed = !sso.enabled || sso.passwordLogin;
 
   // Mot de passe coupé : plus d'inscription ni de réinitialisation à proposer.
@@ -213,17 +217,25 @@ export default function LoginScreen() {
       return;
     }
     setServerUrl(base);
+    const controller = new AbortController();
+    ssoStarting.current = controller;
     setSsoBusy(true);
     setSsoError(null);
     setInfo(null);
     try {
-      await startSso();
+      await startSso({ signal: controller.signal });
+      if (controller.signal.aborted) {
+        await cancelSso();
+        return;
+      }
       setSsoWaiting(true);
     } catch (err) {
+      if (controller.signal.aborted) return;
       // Coupée côté serveur depuis l'affichage : retour au seul mot de passe.
       if (err?.message === "sso_disabled") setSso(SSO_OFF);
       setSsoError(ssoRequestErrorMessage(err));
     } finally {
+      if (ssoStarting.current === controller) ssoStarting.current = null;
       setSsoBusy(false);
     }
   }
