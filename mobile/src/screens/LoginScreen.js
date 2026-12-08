@@ -15,7 +15,7 @@ import { api, setToken, getApiBaseUrl, setApiBaseUrl, pingServer } from "../api"
 import { useChat } from "../ChatContext";
 import {
   SSO_OFF,
-  fetchSsoConfig,
+  useSsoConfig,
   startSso,
   cancelSso,
   ssoRequestErrorMessage,
@@ -55,26 +55,19 @@ export default function LoginScreen() {
 
   // Connexion Keycloak (src/sso.js) : proposée si le serveur courant l'annonce
   // (GET /auth/sso/config). `passwordLogin` faux : un administrateur a coupé le
-  // mot de passe, seul le bouton Keycloak reste.
-  const [sso, setSso] = useState(SSO_OFF);
+  // mot de passe, seul le bouton Keycloak reste. Relue à chaque changement
+  // d'adresse du serveur (même délai que /health), et tant que le serveur ne
+  // répond pas (useSsoConfig) : un réseau absent au démarrage ne cache plus le
+  // bouton pour de bon.
+  const [sso, setSso, reloadSso] = useSsoConfig({
+    refetchKey: serverUrl,
+    delayMs: 400,
+    beforeFetch: () => setApiBaseUrl(serverUrl),
+  });
   const [ssoBusy, setSsoBusy] = useState(false);
   const [ssoWaiting, setSsoWaiting] = useState(false); // page Keycloak ouverte
   const [ssoError, setSsoError] = useState(null);
   const passwordAllowed = !sso.enabled || sso.passwordLogin;
-
-  // Relu à chaque changement d'adresse du serveur (même délai que /health).
-  useEffect(() => {
-    let cancelled = false;
-    const t = setTimeout(async () => {
-      await setApiBaseUrl(serverUrl);
-      const cfg = await fetchSsoConfig();
-      if (!cancelled) setSso(cfg);
-    }, 400);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [serverUrl]);
 
   // Mot de passe coupé : plus d'inscription ni de réinitialisation à proposer.
   useEffect(() => {
@@ -200,6 +193,7 @@ export default function LoginScreen() {
       const health = await pingServer(serverUrl);
       setNeedsBootstrap(!!health?.needsBootstrap);
       setServerStatus({ ok: true, msg: "Serveur joignable ✓" });
+      reloadSso();
     } catch (e) {
       setServerStatus({ ok: false, msg: `Injoignable : ${e.message || "erreur"}` });
     } finally {
@@ -240,13 +234,16 @@ export default function LoginScreen() {
   }
 
   // Retry resuming the stored session after a "server unreachable" cold start.
-  // On success ChatContext sets the user and this screen unmounts.
+  // On success ChatContext sets the user and this screen unmounts. Otherwise
+  // (stored session rejected, or still unreachable) the Keycloak config is
+  // read again too: it may have failed for the same reason.
   async function retryConnect() {
     setRetrying(true);
     try {
       await retryConnection();
     } finally {
       setRetrying(false);
+      reloadSso();
     }
   }
 

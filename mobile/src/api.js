@@ -144,7 +144,17 @@ async function request(path, { method = "GET", body, auth = true, timeoutMs } = 
     throw Object.assign(new Error("Serveur injoignable"), { network: true, cause: e });
   }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
+  let data = {};
+  try {
+    if (text) data = JSON.parse(text);
+  } catch (e) {
+    // Pas du JSON : page d'erreur d'un proxy (502 pendant un redéploiement),
+    // ancien serveur sans la route (404), portail Wi-Fi… L'état HTTP est joint
+    // sous `httpStatus`, pas `status` : `status` reste celui d'une réponse du
+    // serveur du chat (runBootstrap efface la session sur son 401/403, pas sur
+    // celui d'un proxy).
+    throw Object.assign(e, { httpStatus: res.status });
+  }
   // Carry the HTTP status so callers can react to 401/403 specifically.
   if (!res.ok) {
     const message = errorMessage(data.error, res.statusText);

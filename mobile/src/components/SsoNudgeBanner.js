@@ -3,7 +3,7 @@ import { View, Text, Pressable, StyleSheet } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useChat } from "../ChatContext";
 import {
-  fetchSsoConfig,
+  useSsoConfig,
   startSso,
   cancelSso,
   ssoRequestErrorMessage,
@@ -22,7 +22,8 @@ const DISMISS_MS = 7 * 24 * 60 * 60 * 1000;
 // reçoit le retour de Keycloak d'une liaison lancée ici.
 export default function SsoNudgeBanner() {
   const { user, replaceSession } = useChat();
-  const [enabled, setEnabled] = useState(false);
+  // Relue tant que le serveur ne répond pas (useSsoConfig).
+  const [sso] = useSsoConfig();
   const [dismissed, setDismissed] = useState(true); // jusqu'à lecture du stockage
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false); // page Keycloak ouverte
@@ -36,8 +37,6 @@ export default function SsoNudgeBanner() {
         at = Number(await AsyncStorage.getItem(DISMISS_KEY)) || 0;
       } catch {}
       if (alive) setDismissed(Date.now() - at < DISMISS_MS);
-      const cfg = await fetchSsoConfig();
-      if (alive) setEnabled(cfg.enabled);
     })();
     return () => {
       alive = false;
@@ -55,7 +54,7 @@ export default function SsoNudgeBanner() {
   });
 
   const needed = user?.lastLoginMethod === "password" || user?.ssoLinked === false;
-  if (!enabled || dismissed || !needed) return null;
+  if (!sso.enabled || dismissed || !needed) return null;
 
   async function link() {
     setBusy(true);

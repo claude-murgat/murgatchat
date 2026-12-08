@@ -298,7 +298,11 @@ compte Keycloak ». Sur un téléphone, avec un serveur où Keycloak est configu
 3. retour arrière depuis le navigateur sans se connecter : l'appli reste sur « Connexion
    en cours dans votre navigateur… » ; « Annuler » l'efface et le bouton relance ;
 4. connexion par mot de passe coupée dans le panneau d'administration → seul le bouton
-   Keycloak reste.
+   Keycloak reste ;
+5. appli ouverte sur l'écran de connexion en mode avion : formulaire seul ; réseau
+   rétabli → le bouton Keycloak revient seul en moins d'une minute (relecture de
+   `/auth/sso/config`, immédiate au retour au premier plan, sur « Tester » ou
+   « Réessayer »).
 
 ---
 

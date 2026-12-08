@@ -31,7 +31,8 @@ export default function ProfileModal({ visible, user, onClose, onUpdated }) {
   useEffect(() => {
     if (!visible) return undefined;
     let alive = true;
-    fetchSsoConfig().then((cfg) => alive && setPasswordLogin(cfg.passwordLogin));
+    // null : serveur injoignable, on garde ce qu'on savait.
+    fetchSsoConfig().then((cfg) => alive && cfg && setPasswordLogin(cfg.passwordLogin));
     return () => {
       alive = false;
     };

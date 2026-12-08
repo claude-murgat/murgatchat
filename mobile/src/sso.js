@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { Linking } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Linking } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, getApiBaseUrl, setApiBaseUrl } from "./api";
 import { logEvent } from "./logbuffer";
@@ -17,8 +17,16 @@ import { logEvent } from "./logbuffer";
 //     même réponse que POST /auth/login. Sans le secret, le code ne sert à rien.
 export const SSO_RETURN_TO = "com.charlesmurgat.chat://sso";
 const PENDING_KEY = "chat_sso_pending";
-// Au-delà, le serveur a de toute façon oublié la connexion lancée (10 min).
-const PENDING_TTL_MS = 10 * 60 * 1000;
+// Connexion en attente gardée 15 min au plus. Le serveur accepte le retour de
+// Keycloak pendant 10 min, puis chaque étape repart pour 2 min (page de
+// confirmation, puis code à échanger) : un retour valable peut donc arriver
+// jusqu'à 14 min après le lancement. Au-delà, ce n'est qu'un reste
+// d'AsyncStorage ; l'expiration qui fait foi est celle de /exchange.
+const PENDING_TTL_MS = 15 * 60 * 1000;
+// Configuration inconnue (le serveur n'a pas répondu) : relue après 5 s, 10 s,
+// 20 s… puis toutes les minutes, et dès que l'appli revient au premier plan.
+const CONFIG_RETRY_MIN_MS = 5 * 1000;
+const CONFIG_RETRY_MAX_MS = 60 * 1000;
 
 export const SSO_OFF = { enabled: false, passwordLogin: true };
 
@@ -47,16 +55,80 @@ export function ssoRequestErrorMessage(err) {
   return err?.network ? "Serveur injoignable. Réessayez." : ssoErrorMessage(err?.message);
 }
 
-// Ce que propose le serveur courant. Ancien serveur (404), serveur injoignable :
-// pas de connexion Keycloak, le mot de passe comme avant.
+// Ce que propose le serveur courant : { enabled, passwordLogin }. Ancien serveur
+// sans cette route (404, comme toute erreur 4xx) : pas de connexion Keycloak, le
+// mot de passe comme avant. null quand le serveur n'a pas vraiment répondu (pas
+// de réseau, délai dépassé, erreur 5xx d'un proxy pendant un redéploiement, page
+// d'un portail Wi-Fi…) : rien n'est connu, l'appelant garde ce qu'il savait et
+// relit plus tard (useSsoConfig). En faire un « pas de Keycloak » cachait le
+// bouton jusqu'au redémarrage de l'appli.
 export async function fetchSsoConfig() {
   try {
     const c = await api.ssoConfig();
     if (c?.enabled !== true) return SSO_OFF;
     return { enabled: true, passwordLogin: c.passwordLogin !== false };
-  } catch {
-    return SSO_OFF;
+  } catch (e) {
+    const status = e?.status ?? e?.httpStatus;
+    if (!e?.network && status >= 400 && status < 500) return SSO_OFF;
+    return null;
   }
+}
+
+// Configuration Keycloak du serveur courant pour un écran : SSO_OFF tant qu'elle
+// n'est pas connue. Lue au montage et à chaque changement de `refetchKey` (après
+// `delayMs`, `beforeFetch` d'abord) ; tant que le serveur ne répond pas, relue
+// (CONFIG_RETRY_*) sans effacer ce qu'on savait. Renvoie [config, setConfig,
+// reload] : `reload` relit tout de suite (« Tester », « Réessayer »…).
+export function useSsoConfig({ refetchKey = "", delayMs = 0, beforeFetch } = {}) {
+  const [config, setConfig] = useState(SSO_OFF);
+  const [round, setRound] = useState(0);
+  const reload = useCallback(() => setRound((n) => n + 1), []);
+  const unknown = useRef(true);
+  const failures = useRef(0);
+  const lastKey = useRef(refetchKey);
+  const before = useRef(beforeFetch);
+  before.current = beforeFetch;
+
+  useEffect(() => {
+    if (lastKey.current !== refetchKey) {
+      lastKey.current = refetchKey;
+      failures.current = 0;
+    }
+    let cancelled = false;
+    let retry = null;
+    const t = setTimeout(async () => {
+      let cfg = null;
+      try {
+        if (before.current) await before.current();
+        cfg = await fetchSsoConfig();
+      } catch {}
+      if (cancelled) return;
+      if (cfg) {
+        unknown.current = false;
+        failures.current = 0;
+        setConfig(cfg);
+        return;
+      }
+      unknown.current = true;
+      const wait = Math.min(CONFIG_RETRY_MIN_MS * 2 ** failures.current, CONFIG_RETRY_MAX_MS);
+      failures.current += 1;
+      retry = setTimeout(reload, wait);
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+      clearTimeout(retry);
+    };
+  }, [refetchKey, round, delayMs, reload]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active" && unknown.current) reload();
+    });
+    return () => sub?.remove?.();
+  }, [reload]);
+
+  return [config, setConfig, reload];
 }
 
 function decode(s) {
@@ -130,9 +202,10 @@ export async function startSso() {
 }
 
 // Traite une adresse reçue par l'appli. null : pas pour nous, déjà traitée, ou
-// sans connexion en attente qui corresponde (abandonnée, trop vieille) — à
-// ignorer sans rien dire. Sinon { res } (la session : { token, user }) ou
-// { error } (message à afficher).
+// sans connexion en attente qui corresponde (abandonnée, remplacée) — à ignorer
+// sans rien dire. Sinon { res } (la session : { token, user }) ou { error }
+// (message à afficher, connexion en attente trop vieille comprise : l'écran
+// quitte alors « Connexion en cours… »).
 export async function completeSso(url) {
   const r = parseSsoRedirect(url);
   if (!r || handled.has(r.login)) return null;
@@ -141,7 +214,10 @@ export async function completeSso(url) {
   if (!p || p.loginId !== r.login) return null;
   // Usage unique, réussite ou non.
   await cancelSso();
-  if (!(Date.now() - Number(p.startedAt) < PENDING_TTL_MS)) return null;
+  if (!(Date.now() - Number(p.startedAt) < PENDING_TTL_MS)) {
+    logEvent("warn", "sso: retour d'une connexion expirée");
+    return { error: ssoErrorMessage("expired") };
+  }
   if (r.error || !r.code) {
     logEvent("warn", `sso: retour en erreur (${r.error || "sans code"})`);
     return { error: ssoErrorMessage(r.error) };
