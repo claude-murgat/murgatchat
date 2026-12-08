@@ -289,8 +289,9 @@ launch + login) : voir la recette dans [PROGRESS.md](PROGRESS.md) et le README.
 il faut un vrai Android. Le côté serveur (adresse de retour Android comprise) est couvert
 par `server/test/http/sso.test.js`. Sur l'export web, on vérifie l'écran de connexion
 (bouton Keycloak seul quand le mot de passe est coupé, bouton + formulaire sinon), le
-lancement (`POST /auth/sso/start` avec `client: "android"`) et le bandeau « Relier mon
-compte Keycloak ». Sur un téléphone, avec un serveur où Keycloak est configuré :
+lancement (`POST /auth/sso/start` avec `client: "android"`, sans jeton ni `link` depuis
+l'écran de connexion) et le bandeau « Relier mon compte Keycloak » (`link: true` avec le
+jeton de la session). Sur un téléphone, avec un serveur où Keycloak est configuré :
 1. « Se connecter avec Keycloak » ouvre le navigateur ; après la connexion Keycloak,
    l'appli revient au premier plan, connectée (pas de seconde instance de l'appli) ;
 2. idem après avoir forcé l'arrêt de l'appli pendant le passage dans le navigateur
@@ -303,6 +304,11 @@ compte Keycloak ». Sur un téléphone, avec un serveur où Keycloak est configu
    rétabli → le bouton Keycloak revient seul en moins d'une minute (relecture de
    `/auth/sso/config`, immédiate au retour au premier plan, sur « Tester » ou
    « Réessayer »).
+6. « Relier mon compte Keycloak » (bandeau) avec un compte Keycloak d'une autre adresse
+   e-mail : de retour dans l'appli, le bandeau affiche « L'adresse de votre compte
+   Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié… »,
+   on reste connecté au même compte (pas de déconnexion, aucun compte créé) ; avec la
+   bonne adresse : même compte, historique gardé, le bandeau disparaît.
 
 ---
 

@@ -6,6 +6,7 @@ import {
   useSsoConfig,
   startSso,
   cancelSso,
+  ssoErrorMessage,
   ssoRequestErrorMessage,
   useSsoRedirect,
 } from "../sso";
@@ -16,8 +17,12 @@ const DISMISS_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Passage à Keycloak, pour un compte qui se connecte encore par mot de passe ou
 // qui n'est pas relié (le serveur relie à la connexion, par l'adresse e-mail).
-// « Relier mon compte Keycloak » lance la même connexion que l'écran de
-// connexion ; la session obtenue remplace l'actuelle. Masquable 7 jours.
+// « Relier mon compte Keycloak » lance la connexion Keycloak pour CE compte
+// (`link`, avec le jeton de la session) : réussie, elle renouvelle la session du
+// même compte. Si l'adresse de Keycloak est différente, rien n'est créé ni
+// changé : le serveur refuse (email_mismatch), la session actuelle reste et le
+// message s'affiche ici. Jamais de bascule vers un autre compte (completeSso et
+// replaceSession le revérifient). Masquable 7 jours.
 // Monté pour tout utilisateur connecté (App.js), même masqué : c'est lui qui
 // reçoit le retour de Keycloak d'une liaison lancée ici.
 export default function SsoNudgeBanner() {
@@ -49,18 +54,21 @@ export default function SsoNudgeBanner() {
       setError(result.error);
       return;
     }
-    setError(null);
-    await replaceSession(result.res.token, result.res.user);
+    // Session d'un autre compte (garde-fou) : refusée, l'actuelle reste.
+    const replaced = await replaceSession(result.res.token, result.res.user);
+    setError(replaced ? null : ssoErrorMessage("email_mismatch"));
   });
 
   const needed = user?.lastLoginMethod === "password" || user?.ssoLinked === false;
-  if (!sso.enabled || dismissed || !needed) return null;
+  // Une erreur reste affichée même si le compte n'a plus besoin du rappel.
+  if (!error && (!sso.enabled || dismissed || !needed)) return null;
 
   async function link() {
+    if (!user?.id) return;
     setBusy(true);
     setError(null);
     try {
-      await startSso();
+      await startSso({ link: user.id });
       setWaiting(true);
     } catch (e) {
       setError(ssoRequestErrorMessage(e));
@@ -76,6 +84,8 @@ export default function SsoNudgeBanner() {
 
   async function dismiss() {
     setDismissed(true);
+    setError(null);
+    if (waiting) await cancel();
     try {
       await AsyncStorage.setItem(DISMISS_KEY, String(Date.now()));
     } catch {}

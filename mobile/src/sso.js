@@ -15,6 +15,11 @@ import { logEvent } from "./logbuffer";
 //     l'évènement « url » au lieu d'en lancer une seconde ;
 //  3. POST /auth/sso/exchange { loginId, code, secret } → { token, user }, la
 //     même réponse que POST /auth/login. Sans le secret, le code ne sert à rien.
+// « Relier mon compte Keycloak » (bandeau, session ouverte) : /start part avec
+// `link: true` et le jeton de la session ; le serveur ne peut alors mener qu'à
+// CE compte (sinon sso_error=email_mismatch ou conflict), et l'appli le revérifie
+// après l'échange (linkUserId de la connexion en attente) : jamais de bascule
+// vers un autre compte du chat.
 export const SSO_RETURN_TO = "com.charlesmurgat.chat://sso";
 const PENDING_KEY = "chat_sso_pending";
 // Connexion en attente gardée 15 min au plus. Le serveur accepte le retour de
@@ -38,6 +43,8 @@ const SSO_ERRORS = {
   email_missing: "Votre compte Keycloak n'a pas d'adresse e-mail. Contactez l'informatique.",
   conflict:
     "Ce compte Keycloak est déjà relié à un autre compte du chat. Contactez un administrateur.",
+  email_mismatch:
+    "L'adresse de votre compte Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié. Contactez un administrateur.",
   invalid_code: "La connexion a expiré, recommencez.",
   expired: "La connexion a expiré, recommencez.",
 };
@@ -161,7 +168,7 @@ export function parseSsoRedirect(url) {
 // Connexion lancée, en attente du retour : en mémoire, et dans AsyncStorage pour
 // survivre à une activité recréée (ou à l'appli tuée) pendant le passage dans le
 // navigateur.
-let pending = null; // { loginId, secret, apiBase, startedAt }
+let pending = null; // { loginId, secret, apiBase, startedAt, linkUserId? }
 // Retours déjà traités : Android peut livrer la même adresse deux fois (évènement
 // « url » puis getInitialURL au remontage de l'écran).
 const handled = new Set();
@@ -171,7 +178,13 @@ async function readPending() {
   try {
     const raw = await AsyncStorage.getItem(PENDING_KEY);
     const p = raw ? JSON.parse(raw) : null;
-    if (p && typeof p.loginId === "string" && typeof p.secret === "string") return p;
+    if (p && typeof p.loginId === "string" && typeof p.secret === "string") {
+      // linkUserId illisible : la connexion ne peut plus être vérifiée, abandonnée.
+      if (p.linkUserId !== undefined && (typeof p.linkUserId !== "string" || !p.linkUserId)) {
+        return null;
+      }
+      return p;
+    }
   } catch {}
   return null;
 }
@@ -186,18 +199,28 @@ export async function cancelSso() {
 
 // Lance la connexion sur le serveur courant (getApiBaseUrl) et ouvre la page
 // Keycloak dans le navigateur. Remplace une connexion encore en attente.
-export async function startSso() {
+// `link` (bandeau « Relier mon compte Keycloak ») : identifiant du compte de la
+// session en cours, envoyé au serveur avec son jeton (`link: true`), et le seul
+// compte que completeSso acceptera au retour. Sans `link` (écran de connexion) :
+// connexion ordinaire, sans jeton.
+export async function startSso({ link } = {}) {
+  if (link !== undefined && (typeof link !== "string" || !link)) {
+    throw new Error("server_error");
+  }
   const apiBase = getApiBaseUrl();
-  const { url, loginId, secret } = await api.ssoStart(SSO_RETURN_TO, "android");
+  const { url, loginId, secret } = await api.ssoStart(SSO_RETURN_TO, "android", {
+    link: !!link,
+  });
   // Seule une page web s'ouvre ici, jamais un autre schéma (intent:, etc.).
   if (typeof url !== "string" || !/^https?:\/\//i.test(url) || !loginId || !secret) {
     throw new Error("server_error");
   }
   pending = { loginId, secret, apiBase, startedAt: Date.now() };
+  if (link) pending.linkUserId = link;
   try {
     await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(pending));
   } catch {}
-  logEvent("info", "sso: connexion Keycloak lancée");
+  logEvent("info", link ? "sso: liaison Keycloak lancée" : "sso: connexion Keycloak lancée");
   await Linking.openURL(url);
 }
 
@@ -205,7 +228,9 @@ export async function startSso() {
 // sans connexion en attente qui corresponde (abandonnée, remplacée) — à ignorer
 // sans rien dire. Sinon { res } (la session : { token, user }) ou { error }
 // (message à afficher, connexion en attente trop vieille comprise : l'écran
-// quitte alors « Connexion en cours… »).
+// quitte alors « Connexion en cours… »). Liaison (linkUserId) revenue avec la
+// session d'un AUTRE compte : { error } (email_mismatch), la session obtenue est
+// abandonnée — garde-fou, le serveur le refuse déjà.
 export async function completeSso(url) {
   const r = parseSsoRedirect(url);
   if (!r || handled.has(r.login)) return null;
@@ -228,6 +253,10 @@ export async function completeSso(url) {
     if (p.apiBase) await setApiBaseUrl(p.apiBase);
     const res = await api.ssoExchange(p.loginId, r.code, p.secret);
     if (!res?.token || !res?.user) return { error: ssoErrorMessage() };
+    if (p.linkUserId && res.user.id !== p.linkUserId) {
+      logEvent("warn", "sso: liaison revenue avec un autre compte, refusée");
+      return { error: ssoErrorMessage("email_mismatch") };
+    }
     return { res };
   } catch (e) {
     return { error: ssoRequestErrorMessage(e) };

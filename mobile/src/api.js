@@ -193,8 +193,15 @@ export const api = {
   // Connexion Keycloak (SSO) : déroulé dans src/sso.js. `config` dit si le
   // serveur la propose et si le mot de passe reste permis (valeur effective).
   ssoConfig: () => request("/auth/sso/config", { auth: false }),
-  ssoStart: (returnTo, client) =>
-    request("/auth/sso/start", { method: "POST", body: { returnTo, client }, auth: false }),
+  // `link` (« Relier mon compte Keycloak ») : envoyée avec le jeton de la
+  // session, le seul compte auquel la connexion pourra mener. Sans `link`
+  // (écran de connexion) : ni jeton, ni `link`.
+  ssoStart: (returnTo, client, { link = false } = {}) =>
+    request("/auth/sso/start", {
+      method: "POST",
+      body: link ? { returnTo, client, link: true } : { returnTo, client },
+      auth: !!link,
+    }),
   ssoExchange: (loginId, code, secret) =>
     request("/auth/sso/exchange", {
       method: "POST",

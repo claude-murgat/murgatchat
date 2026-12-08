@@ -334,17 +334,24 @@ export function ChatProvider({ children }) {
   }, []);
 
   // Nouvelle session obtenue sans repasser par l'écran de connexion (bandeau
-  // « Relier mon compte Keycloak ») : même compte, seule la liaison temps réel
-  // repart, avec le nouveau jeton ; autre compte, tout est remis à zéro d'abord,
-  // comme à une déconnexion.
+  // « Relier mon compte Keycloak ») : toujours le MÊME compte, seule la liaison
+  // temps réel repart, avec le nouveau jeton. Jamais de bascule vers un autre
+  // compte du chat : le serveur la refuse déjà (email_mismatch, conflict) et
+  // completeSso (src/sso.js) le revérifie ; garde-fou ici, la session d'un autre
+  // compte est abandonnée et l'actuelle reste. Renvoie false dans ce cas.
+  // (L'écran de connexion, sans session à garder, n'en passe pas par ici.)
   const replaceSession = useCallback(
     async (token, u) => {
-      if (u.id !== user?.id) await logout();
-      else closeSocket();
+      if (!token || !u?.id || !user?.id || u.id !== user.id) {
+        logEvent("warn", "sso: session d'un autre compte refusée, session actuelle gardée");
+        return false;
+      }
+      closeSocket();
       await setToken(token);
       setUser(u);
+      return true;
     },
-    [user, logout]
+    [user]
   );
 
   const value = {
