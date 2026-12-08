@@ -144,7 +144,17 @@ async function request(path, { method = "GET", body, auth = true, timeoutMs } = 
     throw Object.assign(new Error("Serveur injoignable"), { network: true, cause: e });
   }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
+  let data = {};
+  try {
+    if (text) data = JSON.parse(text);
+  } catch (e) {
+    // Pas du JSON : page d'erreur d'un proxy (502 pendant un redéploiement),
+    // ancien serveur sans la route (404), portail Wi-Fi… L'état HTTP est joint
+    // sous `httpStatus`, pas `status` : `status` reste celui d'une réponse du
+    // serveur du chat (runBootstrap efface la session sur son 401/403, pas sur
+    // celui d'un proxy).
+    throw Object.assign(e, { httpStatus: res.status });
+  }
   // Carry the HTTP status so callers can react to 401/403 specifically.
   if (!res.ok) {
     const message = errorMessage(data.error, res.statusText);
@@ -180,6 +190,24 @@ export const api = {
   register: (body) => request("/auth/register", { method: "POST", body, auth: false }),
   login: (body) => request("/auth/login", { method: "POST", body, auth: false }),
   me: () => request("/auth/me"),
+  // Connexion Keycloak (SSO) : déroulé dans src/sso.js. `config` dit si le
+  // serveur la propose et si le mot de passe reste permis (valeur effective).
+  ssoConfig: () => request("/auth/sso/config", { auth: false }),
+  // `link` (« Relier mon compte Keycloak ») : envoyée avec le jeton de la
+  // session, le seul compte auquel la connexion pourra mener. Sans `link`
+  // (écran de connexion) : ni jeton, ni `link`.
+  ssoStart: (returnTo, client, { link = false } = {}) =>
+    request("/auth/sso/start", {
+      method: "POST",
+      body: link ? { returnTo, client, link: true } : { returnTo, client },
+      auth: !!link,
+    }),
+  ssoExchange: (loginId, code, secret) =>
+    request("/auth/sso/exchange", {
+      method: "POST",
+      body: { loginId, code, secret },
+      auth: false,
+    }),
   version: () => request("/version", { auth: false }),
   updateProfile: (body) => request("/auth/me", { method: "PATCH", body }),
   forgotPassword: (emailOrUsername) =>

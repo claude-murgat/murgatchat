@@ -19,6 +19,7 @@ import BugReportsScreen from "./src/screens/BugReportsScreen";
 import SearchScreen from "./src/screens/SearchScreen";
 import UpdateBanner from "./src/components/UpdateBanner";
 import ConnectionBanner from "./src/components/ConnectionBanner";
+import SsoNudgeBanner from "./src/components/SsoNudgeBanner";
 import { colors } from "./src/theme";
 import { installLogCapture } from "./src/logbuffer";
 
@@ -110,6 +111,7 @@ function Root() {
           )}
         </View>
         {user && <ConnectionBanner />}
+        {user && <SsoNudgeBanner />}
         <UpdateBanner />
       </View>
       <Toast />
