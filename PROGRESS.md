@@ -2381,7 +2381,7 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      l'écran de connexion (une app déconnectée doit pouvoir se mettre à jour).
 202. **App de bureau** — la connexion s'ouvre dans le navigateur du poste ; l'app attend
      « Connexion en cours dans votre navigateur… » (bouton « Annuler ») et reçoit le retour sur
-     une page locale `http://127.0.0.1:<port>/sso` ouverte le temps de la connexion (10 min au
+     une page locale `http://127.0.0.1:<port>/sso` ouverte le temps de la connexion (15 min au
      plus), puis revient au premier plan. Avant de renvoyer vers l'app, le serveur demande
      de confirmer dans le navigateur : « Connecter l'application Chat de bureau en tant que
      … ? » (parade à une connexion lancée par un autre utilisateur du TSE). Rust :
@@ -2390,7 +2390,7 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      `sso_loopback_start` / `sso_loopback_expect` / `sso_loopback_cancel`, évènement
      `sso:callback` ; `expect` et `cancel` ne touchent qu'à l'écoute du port de leur
      connexion). Une connexion annulée pendant ses dernières étapes (✕ du bandeau pendant
-     l'ouverture du navigateur) s'arrête sur-le-champ, sans attendre 10 min ni réafficher
+     l'ouverture du navigateur) s'arrête sur-le-champ, sans attendre 15 min ni réafficher
      « La connexion a expiré ».
 203. **Bandeau « Le chat passe à la connexion Keycloak »** — pour un compte pas encore relié
      ou connecté par mot de passe : « Relier mon compte Keycloak », « Pas de compte Keycloak ?
