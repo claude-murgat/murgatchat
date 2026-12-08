@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useCallback, type FormEvent, type ReactNode } from "react";
 import { api, setToken, getApiBaseUrl, setApiBaseUrl, pingServer } from "../api.ts";
 import type { SsoConfig, User } from "../types.ts";
 import { tokenFromUrl, clearUrlQuery } from "../urlQuery.ts";
@@ -56,6 +56,8 @@ interface LoginProps {
   sessionNotice?: string | null;
   /** Échec du retour de Keycloak (web), message prêt à afficher. */
   ssoError?: string | null;
+  /** Bandeau en haut de l'écran (mise à jour de l'app de bureau). */
+  topBanner?: ReactNode;
 }
 
 // Connexion Keycloak inconnue (serveur injoignable ou antérieur) : seulement le
@@ -68,6 +70,7 @@ export default function Login({
   onRetryResume,
   sessionNotice,
   ssoError,
+  topBanner,
 }: LoginProps) {
   const urlInvite = tokenFromUrl("invite");
   const urlReset = tokenFromUrl("reset");
@@ -106,8 +109,15 @@ export default function Login({
   const ssoLogin = useSsoLogin(onSsoSession, ssoError);
   const passwordAllowed = sso.passwordLogin;
   // Mot de passe coupé : l'écran se réduit au bouton Keycloak, même arrivé par
-  // un lien d'invitation ou de réinitialisation.
+  // un lien d'invitation ou de réinitialisation (un message dit pourquoi).
   const view: Mode = passwordAllowed ? mode : "login";
+  const linkNotice = passwordAllowed
+    ? null
+    : urlInvite
+      ? "Les inscriptions passent désormais par Keycloak : connectez-vous avec votre compte Keycloak, votre compte du chat sera créé."
+      : urlReset
+        ? "La connexion par mot de passe est désactivée : connectez-vous avec votre compte Keycloak."
+        : null;
 
   // Invite flow
   const [inviteCode, setInviteCode] = useState(urlInvite);
@@ -365,325 +375,340 @@ export default function Login({
       : "Choisissez un nouveau mot de passe.";
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-linear-to-br from-aubergine-900 via-aubergine-800 to-aubergine-700 p-4">
-      <div className="w-full max-w-md bg-white text-slate-900 rounded-xl shadow-2xl overflow-hidden">
-        <div className="bg-aubergine-700 text-white p-6">
-          <div className="flex items-center gap-2 text-2xl font-bold">
-            {/* Logo de Murgat Chat, en blanc sur l'aubergine de l'en-tête. */}
-            <img src={logoBlanc} alt="" className="w-9 h-9 shrink-0" draggable={false} />
-            Chat
+    <div className="min-h-screen flex flex-col bg-linear-to-br from-aubergine-900 via-aubergine-800 to-aubergine-700">
+      {topBanner}
+      <div className="flex-1 flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white text-slate-900 rounded-xl shadow-2xl overflow-hidden">
+          <div className="bg-aubergine-700 text-white p-6">
+            <div className="flex items-center gap-2 text-2xl font-bold">
+              {/* Logo de Murgat Chat, en blanc sur l'aubergine de l'en-tête. */}
+              <img src={logoBlanc} alt="" className="w-9 h-9 shrink-0" draggable={false} />
+              Chat
+            </div>
+            <p className="opacity-80 mt-1 text-sm">{subtitle}</p>
           </div>
-          <p className="opacity-80 mt-1 text-sm">{subtitle}</p>
-        </div>
-        <form onSubmit={submit} className="p-6 space-y-3">
-          <div className="space-y-1 pb-2 border-b border-slate-100">
-            <label className="text-xs font-medium text-slate-600">Adresse du serveur</label>
-            <div className="flex gap-2">
-              <input
-                className="flex-1 border rounded-md px-3 py-2 text-sm"
-                placeholder="Adresse du serveur (ex. https://chat.exemple.fr)"
-                value={serverUrl}
-                onChange={(e) => {
-                  setServerUrl(e.target.value);
-                  setServerStatus(null);
-                }}
-              />
-              <button
-                type="button"
-                onClick={testServer}
-                disabled={testing || !serverUrl.trim()}
-                className="px-3 py-2 text-sm rounded-md border border-slate-300 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-              >
-                {testing ? "…" : "Tester"}
-              </button>
-            </div>
-            {serverStatus && (
-              <div className={`text-xs ${serverStatus.ok ? "text-green-600" : "text-red-600"}`}>
-                {serverStatus.msg}
-              </div>
-            )}
-          </div>
-
-          {view === "login" && sessionNotice && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-              <div className="font-semibold">Session fermée</div>
-              <div className="opacity-90 mt-0.5">{sessionNotice}</div>
-            </div>
-          )}
-
-          {view === "login" && resumeFailed && (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
-              <div className="font-semibold">Serveur injoignable</div>
-              <div className="opacity-90 mt-0.5">
-                Votre session n'a pas pu être reprise : le serveur ne répond pas. Elle sera
-                reprise automatiquement dès son retour — inutile de vous reconnecter.
-              </div>
-              <button
-                type="button"
-                onClick={onRetryResume}
-                className="mt-2 font-semibold underline"
-              >
-                Réessayer maintenant
-              </button>
-            </div>
-          )}
-
-          {view === "login" && needsBootstrap && passwordAllowed && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-              <div className="font-semibold">Premier démarrage 🎉</div>
-              <div className="opacity-90 mt-0.5">
-                Ce serveur n'a pas encore de compte. Créez le compte administrateur ci-dessous.
-              </div>
-              <button
-                type="button"
-                onClick={() => switchMode("register")}
-                className="mt-2 text-amber-900 font-semibold underline"
-              >
-                Créer le compte admin
-              </button>
-            </div>
-          )}
-
-          {view === "login" && sso.enabled && (
-            <div className="space-y-2">
-              {ssoLogin.phase === "waiting" ? (
-                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 flex items-center gap-3">
-                  <span className="flex-1">Connexion en cours dans votre navigateur…</span>
-                  <button
-                    type="button"
-                    onClick={ssoLogin.cancel}
-                    className="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <p className="text-xs text-slate-500 text-center">Compte Charles Murgat</p>
-                  <button
-                    type="button"
-                    onClick={startSso}
-                    disabled={ssoLogin.phase !== "idle" || busy}
-                    className="w-full bg-aubergine-700 hover:bg-aubergine-800 text-white font-medium rounded-md py-2 disabled:opacity-60"
-                  >
-                    {ssoLogin.phase === "starting" ? "…" : "Se connecter avec Keycloak"}
-                  </button>
-                </>
-              )}
-              {ssoLogin.error && <div className="text-sm text-red-600">{ssoLogin.error}</div>}
-              {passwordAllowed && (
-                <div className="flex items-center gap-3 pt-2 text-xs text-slate-400">
-                  <span className="h-px flex-1 bg-slate-200" />
-                  ou avec un mot de passe
-                  <span className="h-px flex-1 bg-slate-200" />
-                </div>
-              )}
-            </div>
-          )}
-
-          {view === "login" && passwordAllowed && (
-            <input
-              className="w-full border rounded-md px-3 py-2"
-              placeholder="email ou nom d'utilisateur"
-              value={form.emailOrUsername}
-              onChange={(e) => update("emailOrUsername", e.target.value)}
-              required
-            />
-          )}
-
-          {view === "register" && (
-            <>
-              {!needsBootstrap && (
-                <div className="space-y-1">
-                  <input
-                    className="w-full border rounded-md px-3 py-2"
-                    placeholder="Code d'invitation"
-                    value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value)}
-                  />
-                  {inviteHint && (
-                    <div className={`text-xs ${inviteOk ? "text-green-600" : "text-slate-500"}`}>
-                      {inviteHint}
-                    </div>
-                  )}
-                </div>
-              )}
-              <input
-                className={`w-full border rounded-md px-3 py-2 ${
-                  inviteOk ? "bg-slate-50 text-slate-500" : ""
-                }`}
-                placeholder="Email (ex. claude.murgat@exemple.fr)"
-                type="email"
-                value={inviteOk ? invite!.email : form.email}
-                onChange={(e) => update("email", e.target.value)}
-                readOnly={inviteOk}
-                required
-              />
-              <input
-                className="w-full border rounded-md px-3 py-2"
-                placeholder="Nom affiché (ex. Claude Murgat)"
-                value={form.displayName}
-                onChange={(e) => update("displayName", e.target.value)}
-                required
-              />
-              <input
-                className="w-full border rounded-md px-3 py-2"
-                placeholder="Nom d'utilisateur (ex. claudem)"
-                value={form.username}
-                onChange={(e) => update("username", e.target.value)}
-                required
-              />
-            </>
-          )}
-
-          {view === "forgot" && (
-            <input
-              className="w-full border rounded-md px-3 py-2"
-              placeholder="email ou nom d'utilisateur"
-              value={forgotId}
-              onChange={(e) => setForgotId(e.target.value)}
-              required
-            />
-          )}
-
-          {view === "reset" && (
-            <div className="space-y-1">
-              <input
-                className="w-full border rounded-md px-3 py-2"
-                placeholder="Code de réinitialisation"
-                value={resetCode}
-                onChange={(e) => setResetCode(e.target.value)}
-                required
-              />
-              {resetHint && (
-                <div className={`text-xs ${resetOk ? "text-green-600" : "text-slate-500"}`}>
-                  {resetHint}
-                </div>
-              )}
-            </div>
-          )}
-
-          {passwordAllowed && view !== "forgot" && (
-            <div className="relative">
-              <input
-                className="w-full border rounded-md px-3 py-2 pr-11"
-                placeholder={mode === "reset" ? "Nouveau mot de passe" : "Mot de passe"}
-                type={showPassword ? "text" : "password"}
-                value={form.password}
-                onChange={(e) => update("password", e.target.value)}
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((s) => !s)}
-                aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-                title={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-                className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600"
-              >
-                {showPassword ? (
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88" />
-                  </svg>
-                ) : (
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .64C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          )}
-
-          {error && <div className="text-sm text-red-600">{error}</div>}
-          {info && <div className="text-sm text-green-700">{info}</div>}
-
-          {passwordAllowed && (
-            <button
-              type="submit"
-              disabled={
-                busy ||
-                ssoLogin.phase !== "idle" ||
-                (mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk) ||
-                (mode === "reset" && !!resetCode.trim() && !resetOk)
-              }
-              className={`w-full font-medium rounded-md py-2 disabled:opacity-60 ${
-                // Keycloak en bouton principal : le mot de passe passe au second plan.
-                sso.enabled && mode === "login"
-                  ? "border border-aubergine-700 text-aubergine-700 hover:bg-slate-50"
-                  : "bg-aubergine-700 hover:bg-aubergine-800 text-white"
-              }`}
-            >
-              {busy
-                ? "..."
-                : mode === "login"
-                ? "Se connecter"
-                : mode === "register"
-                ? needsBootstrap
-                  ? "Créer le compte admin"
-                  : "S'inscrire"
-                : mode === "forgot"
-                ? "Envoyer le lien"
-                : "Définir le mot de passe"}
-            </button>
-          )}
-
-          {passwordAllowed && (
-            <div className="flex flex-col gap-1">
-              {mode === "login" && (
-                <>
-                  {!needsBootstrap && (
-                    <button
-                      type="button"
-                      onClick={() => switchMode("register")}
-                      className="w-full text-aubergine-700 text-sm hover:underline"
-                    >
-                      J'ai une invitation — s'inscrire
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => switchMode("forgot")}
-                    className="w-full text-aubergine-700 text-sm hover:underline"
-                  >
-                    Mot de passe oublié ?
-                  </button>
-                </>
-              )}
-              {mode === "register" && (
+          <form onSubmit={submit} className="p-6 space-y-3">
+            <div className="space-y-1 pb-2 border-b border-slate-100">
+              <label className="text-xs font-medium text-slate-600">Adresse du serveur</label>
+              <div className="flex gap-2">
+                <input
+                  className="flex-1 border rounded-md px-3 py-2 text-sm"
+                  placeholder="Adresse du serveur (ex. https://chat.exemple.fr)"
+                  value={serverUrl}
+                  onChange={(e) => {
+                    setServerUrl(e.target.value);
+                    setServerStatus(null);
+                  }}
+                />
                 <button
                   type="button"
-                  onClick={() => switchMode("login")}
-                  className="w-full text-aubergine-700 text-sm hover:underline"
+                  onClick={testServer}
+                  disabled={testing || !serverUrl.trim()}
+                  className="px-3 py-2 text-sm rounded-md border border-slate-300 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                 >
-                  Déjà un compte ? Se connecter
+                  {testing ? "…" : "Tester"}
                 </button>
-              )}
-              {(mode === "forgot" || mode === "reset") && (
-                <>
-                  {mode === "forgot" && (
-                    <button
-                      type="button"
-                      onClick={() => switchMode("reset")}
-                      className="w-full text-aubergine-700 text-sm hover:underline"
-                    >
-                      J'ai déjà un code — réinitialiser
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearUrlQuery();
-                      switchMode("login");
-                    }}
-                    className="w-full text-aubergine-700 text-sm hover:underline"
-                  >
-                    Retour à la connexion
-                  </button>
-                </>
+              </div>
+              {serverStatus && (
+                <div className={`text-xs ${serverStatus.ok ? "text-green-600" : "text-red-600"}`}>
+                  {serverStatus.msg}
+                </div>
               )}
             </div>
-          )}
-        </form>
+
+            {view === "login" && sessionNotice && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                <div className="font-semibold">Session fermée</div>
+                <div className="opacity-90 mt-0.5">{sessionNotice}</div>
+              </div>
+            )}
+
+            {view === "login" && resumeFailed && (
+              <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                <div className="font-semibold">Serveur injoignable</div>
+                <div className="opacity-90 mt-0.5">
+                  Votre session n'a pas pu être reprise : le serveur ne répond pas. Elle sera
+                  reprise automatiquement dès son retour — inutile de vous reconnecter.
+                </div>
+                <button
+                  type="button"
+                  onClick={onRetryResume}
+                  className="mt-2 font-semibold underline"
+                >
+                  Réessayer maintenant
+                </button>
+              </div>
+            )}
+
+            {view === "login" && needsBootstrap && passwordAllowed && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                <div className="font-semibold">Premier démarrage 🎉</div>
+                <div className="opacity-90 mt-0.5">
+                  Ce serveur n'a pas encore de compte. Créez le compte administrateur ci-dessous.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => switchMode("register")}
+                  className="mt-2 text-amber-900 font-semibold underline"
+                >
+                  Créer le compte admin
+                </button>
+              </div>
+            )}
+
+            {view === "login" && linkNotice && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                {linkNotice}
+              </div>
+            )}
+
+            {view === "login" && sso.enabled && (
+              <div className="space-y-2">
+                {ssoLogin.phase === "waiting" ? (
+                  <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 flex items-center gap-3">
+                    <span className="flex-1">Connexion en cours dans votre navigateur…</span>
+                    <button
+                      type="button"
+                      onClick={ssoLogin.cancel}
+                      className="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-xs text-slate-500 text-center">Compte Charles Murgat</p>
+                    <button
+                      type="button"
+                      onClick={startSso}
+                      disabled={ssoLogin.phase !== "idle" || busy}
+                      className="w-full bg-aubergine-700 hover:bg-aubergine-800 text-white font-medium rounded-md py-2 disabled:opacity-60"
+                    >
+                      {ssoLogin.phase === "starting" ? "…" : "Se connecter avec Keycloak"}
+                    </button>
+                  </>
+                )}
+                {ssoLogin.error && <div className="text-sm text-red-600">{ssoLogin.error}</div>}
+                {/* Keycloak seul : qui n'y a pas de compte doit savoir à qui le demander. */}
+                {!passwordAllowed && (
+                  <p className="text-xs text-slate-500 text-center">
+                    Pas de compte Keycloak ? Demandez-le à l'informatique.
+                  </p>
+                )}
+                {passwordAllowed && (
+                  <div className="flex items-center gap-3 pt-2 text-xs text-slate-400">
+                    <span className="h-px flex-1 bg-slate-200" />
+                    ou avec un mot de passe
+                    <span className="h-px flex-1 bg-slate-200" />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {view === "login" && passwordAllowed && (
+              <input
+                className="w-full border rounded-md px-3 py-2"
+                placeholder="email ou nom d'utilisateur"
+                value={form.emailOrUsername}
+                onChange={(e) => update("emailOrUsername", e.target.value)}
+                required
+              />
+            )}
+
+            {view === "register" && (
+              <>
+                {!needsBootstrap && (
+                  <div className="space-y-1">
+                    <input
+                      className="w-full border rounded-md px-3 py-2"
+                      placeholder="Code d'invitation"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                    />
+                    {inviteHint && (
+                      <div className={`text-xs ${inviteOk ? "text-green-600" : "text-slate-500"}`}>
+                        {inviteHint}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <input
+                  className={`w-full border rounded-md px-3 py-2 ${
+                    inviteOk ? "bg-slate-50 text-slate-500" : ""
+                  }`}
+                  placeholder="Email (ex. claude.murgat@exemple.fr)"
+                  type="email"
+                  value={inviteOk ? invite!.email : form.email}
+                  onChange={(e) => update("email", e.target.value)}
+                  readOnly={inviteOk}
+                  required
+                />
+                <input
+                  className="w-full border rounded-md px-3 py-2"
+                  placeholder="Nom affiché (ex. Claude Murgat)"
+                  value={form.displayName}
+                  onChange={(e) => update("displayName", e.target.value)}
+                  required
+                />
+                <input
+                  className="w-full border rounded-md px-3 py-2"
+                  placeholder="Nom d'utilisateur (ex. claudem)"
+                  value={form.username}
+                  onChange={(e) => update("username", e.target.value)}
+                  required
+                />
+              </>
+            )}
+
+            {view === "forgot" && (
+              <input
+                className="w-full border rounded-md px-3 py-2"
+                placeholder="email ou nom d'utilisateur"
+                value={forgotId}
+                onChange={(e) => setForgotId(e.target.value)}
+                required
+              />
+            )}
+
+            {view === "reset" && (
+              <div className="space-y-1">
+                <input
+                  className="w-full border rounded-md px-3 py-2"
+                  placeholder="Code de réinitialisation"
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  required
+                />
+                {resetHint && (
+                  <div className={`text-xs ${resetOk ? "text-green-600" : "text-slate-500"}`}>
+                    {resetHint}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {passwordAllowed && view !== "forgot" && (
+              <div className="relative">
+                <input
+                  className="w-full border rounded-md px-3 py-2 pr-11"
+                  placeholder={mode === "reset" ? "Nouveau mot de passe" : "Mot de passe"}
+                  type={showPassword ? "text" : "password"}
+                  value={form.password}
+                  onChange={(e) => update("password", e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                  title={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600"
+                >
+                  {showPassword ? (
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88" />
+                    </svg>
+                  ) : (
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .64C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                    </svg>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {error && <div className="text-sm text-red-600">{error}</div>}
+            {info && <div className="text-sm text-green-700">{info}</div>}
+
+            {passwordAllowed && (
+              <button
+                type="submit"
+                disabled={
+                  busy ||
+                  ssoLogin.phase !== "idle" ||
+                  (mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk) ||
+                  (mode === "reset" && !!resetCode.trim() && !resetOk)
+                }
+                className={`w-full font-medium rounded-md py-2 disabled:opacity-60 ${
+                  // Keycloak en bouton principal : le mot de passe passe au second plan.
+                  sso.enabled && mode === "login"
+                    ? "border border-aubergine-700 text-aubergine-700 hover:bg-slate-50"
+                    : "bg-aubergine-700 hover:bg-aubergine-800 text-white"
+                }`}
+              >
+                {busy
+                  ? "..."
+                  : mode === "login"
+                  ? "Se connecter"
+                  : mode === "register"
+                  ? needsBootstrap
+                    ? "Créer le compte admin"
+                    : "S'inscrire"
+                  : mode === "forgot"
+                  ? "Envoyer le lien"
+                  : "Définir le mot de passe"}
+              </button>
+            )}
+
+            {passwordAllowed && (
+              <div className="flex flex-col gap-1">
+                {mode === "login" && (
+                  <>
+                    {!needsBootstrap && (
+                      <button
+                        type="button"
+                        onClick={() => switchMode("register")}
+                        className="w-full text-aubergine-700 text-sm hover:underline"
+                      >
+                        J'ai une invitation — s'inscrire
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => switchMode("forgot")}
+                      className="w-full text-aubergine-700 text-sm hover:underline"
+                    >
+                      Mot de passe oublié ?
+                    </button>
+                  </>
+                )}
+                {mode === "register" && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode("login")}
+                    className="w-full text-aubergine-700 text-sm hover:underline"
+                  >
+                    Déjà un compte ? Se connecter
+                  </button>
+                )}
+                {(mode === "forgot" || mode === "reset") && (
+                  <>
+                    {mode === "forgot" && (
+                      <button
+                        type="button"
+                        onClick={() => switchMode("reset")}
+                        className="w-full text-aubergine-700 text-sm hover:underline"
+                      >
+                        J'ai déjà un code — réinitialiser
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearUrlQuery();
+                        switchMode("login");
+                      }}
+                      className="w-full text-aubergine-700 text-sm hover:underline"
+                    >
+                      Retour à la connexion
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </form>
+        </div>
       </div>
     </div>
   );

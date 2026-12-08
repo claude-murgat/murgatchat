@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getApiBaseUrl } from "../api.ts";
 import { isTauri } from "../desktop.ts";
 import { useSsoLogin, type SsoSession } from "../sso.ts";
@@ -6,9 +6,11 @@ import type { User } from "../types.ts";
 
 // Bandeau de transition vers Keycloak : affiché (connexion Keycloak active sur
 // le serveur) à qui s'est connecté par mot de passe ou n'a pas encore relié son
-// compte. « Relier mon compte Keycloak » lance la même connexion que l'écran de
-// connexion ; réussie, elle remplace la session (et le compte est relié par son
-// adresse e-mail). Masquable, pour 7 jours, sur cet appareil.
+// compte. « Relier mon compte Keycloak » lance la connexion Keycloak pour CE
+// compte (`link`) : réussie, elle renouvelle la session du même compte, relié
+// par son adresse e-mail. Si l'adresse de Keycloak est différente, rien n'est
+// créé ni changé : le serveur refuse (email_mismatch) et le message le dit.
+// Masquable, pour 7 jours, sur cet appareil.
 const DISMISS_PREFIX = "chat_sso_nudge_dismissed:";
 const DISMISS_FOR_MS = 7 * 24 * 60 * 60_000;
 
@@ -30,12 +32,24 @@ interface SsoNudgeBannerProps {
   user: User;
   /** Échec d'un retour de Keycloak déjà traité (web), message prêt à afficher. */
   initialError?: string | null;
+  /** `initialError` est repris par le bandeau : le parent peut l'oublier. */
+  onInitialErrorTaken?: () => void;
   onSession: (session: SsoSession) => void | Promise<void>;
 }
 
-export default function SsoNudgeBanner({ user, initialError, onSession }: SsoNudgeBannerProps) {
+export default function SsoNudgeBanner({
+  user,
+  initialError,
+  onInitialErrorTaken,
+  onSession,
+}: SsoNudgeBannerProps) {
   const [dismissed, setDismissed] = useState(() => dismissedRecently(user.id));
   const sso = useSsoLogin(onSession, initialError);
+  // Le message vit désormais ici (✕ l'efface) : sans ceci, il resurgirait sur
+  // l'écran de connexion après une déconnexion.
+  useEffect(() => {
+    if (initialError) onInitialErrorTaken?.();
+  }, [initialError, onInitialErrorTaken]);
   // Une erreur reste affichée même si le compte n'a plus besoin du rappel.
   if (!sso.error && (dismissed || !needsSsoNudge(user))) return null;
 
@@ -80,7 +94,7 @@ export default function SsoNudgeBanner({ user, initialError, onSession }: SsoNud
         </div>
       ) : (
         <button
-          onClick={() => sso.start(getApiBaseUrl())}
+          onClick={() => sso.start(getApiBaseUrl(), { link: user.id })}
           disabled={sso.phase !== "idle"}
           className="px-3 py-1 rounded-md bg-amber-600 text-white font-medium hover:bg-amber-700 disabled:opacity-60"
         >

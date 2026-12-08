@@ -6,7 +6,10 @@
 //
 //   - web/PWA : la page part chez Keycloak et revient sur elle-même avec
 //     `sso_login` + `sso_code` (ou `sso_error`) dans l'adresse ; le secret
-//     attend dans sessionStorage (clé chat_sso_pending) ;
+//     attend dans localStorage (clé chat_sso_pending:<loginId>), pour qu'un
+//     retour arrivé dans un AUTRE onglet (lien « mot de passe oublié » ou de
+//     vérification d'adresse de Keycloak ouvert depuis la messagerie) aboutisse
+//     aussi : même origine que le jeton du chat, rien de plus exposé ;
 //   - app de bureau (Tauri) : le navigateur du système fait la connexion (puis
 //     la confirme sur une page du serveur : « Connecter l'application Chat de
 //     bureau en tant que … ? ») et revient sur un mini serveur local
@@ -21,9 +24,13 @@ import { isTauri, openExternal } from "./desktop.ts";
 import { clearUrlQuery } from "./urlQuery.ts";
 import type { User } from "./types.ts";
 
-export const SSO_PENDING_KEY = "chat_sso_pending";
+export const SSO_PENDING_PREFIX = "chat_sso_pending:";
 // Durée de vie d'une connexion lancée côté serveur (SsoLogin, 10 min).
 const SSO_TIMEOUT_MS = 10 * 60_000;
+// Une connexion web en attente est oubliée au bout d'une heure : le serveur ne
+// l'accepte plus depuis longtemps (10 min, puis 2 min pour l'échange) ; au-delà
+// de ces 10 min mais avant l'heure, son retour affiche encore « expirée ».
+const PENDING_TTL_MS = 60 * 60_000;
 const SSO_PARAMS = ["sso_login", "sso_code", "sso_error"];
 
 /** Connexion lancée, en attente du retour de Keycloak. */
@@ -31,6 +38,8 @@ interface SsoPending {
   loginId: string;
   secret: string;
   apiBase: string;
+  /** « Relier mon compte Keycloak » : le compte de la session qui l'a lancée. */
+  linkUserId?: string;
 }
 
 /** Session obtenue au bout de la connexion (même forme que POST /auth/login). */
@@ -64,6 +73,10 @@ export function ssoErrorMessage(code: string | null | undefined): string {
       return "Votre compte Keycloak n'a pas d'adresse e-mail. Contactez l'informatique.";
     case "conflict":
       return "Ce compte Keycloak est déjà relié à un autre compte du chat. Contactez un administrateur.";
+    case "email_mismatch":
+      return "L'adresse de votre compte Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié. Contactez un administrateur.";
+    case "elsewhere":
+      return "La connexion Keycloak a été lancée dans un autre onglet ou navigateur : recommencez-la ici.";
     case "invalid_code":
     case "expired":
       return "La connexion a expiré, recommencez.";
@@ -80,25 +93,58 @@ export function ssoErrorCode(e: unknown): string {
 }
 
 // ── Connexion en attente (web) ─────────────────────────────────────────────
-// sessionStorage : propre à l'onglet, effacé à sa fermeture. Peut lever
-// (navigation privée, stockage bloqué) : tout est entouré de try/catch.
+// localStorage, une clé par connexion (chat_sso_pending:<loginId>), effacée à
+// son retour ; les clés de plus d'une heure sont purgées à chaque lancement.
+// Peut lever (navigation privée, stockage bloqué) : tout est entouré de try/catch.
+
+/** Clés des connexions en attente, toutes ou celles de plus d'une heure. */
+function pendingKeys(staleOnly: boolean): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(SSO_PENDING_PREFIX)) continue;
+    if (staleOnly) {
+      let at = 0;
+      try {
+        at = Number((JSON.parse(localStorage.getItem(key) || "{}") as { at?: unknown }).at) || 0;
+      } catch {
+        /* illisible : périmée */
+      }
+      if (Date.now() - at < PENDING_TTL_MS) continue;
+    }
+    keys.push(key);
+  }
+  return keys;
+}
 
 function savePending(p: SsoPending): boolean {
   try {
-    sessionStorage.setItem(SSO_PENDING_KEY, JSON.stringify(p));
+    for (const key of pendingKeys(true)) localStorage.removeItem(key);
+    localStorage.setItem(SSO_PENDING_PREFIX + p.loginId, JSON.stringify({ ...p, at: Date.now() }));
     return true;
   } catch {
     return false;
   }
 }
 
-function takePending(): SsoPending | null {
+function takePending(loginId: string): SsoPending | null {
   try {
-    const raw = sessionStorage.getItem(SSO_PENDING_KEY);
-    sessionStorage.removeItem(SSO_PENDING_KEY);
-    const p = raw ? (JSON.parse(raw) as Partial<SsoPending>) : null;
-    if (p && typeof p.loginId === "string" && typeof p.secret === "string") {
-      return { loginId: p.loginId, secret: p.secret, apiBase: String(p.apiBase || "") };
+    const key = SSO_PENDING_PREFIX + loginId;
+    const raw = localStorage.getItem(key);
+    localStorage.removeItem(key);
+    const p = raw ? (JSON.parse(raw) as Partial<SsoPending> & { at?: unknown }) : null;
+    if (
+      p &&
+      p.loginId === loginId &&
+      typeof p.secret === "string" &&
+      Date.now() - (Number(p.at) || 0) < PENDING_TTL_MS
+    ) {
+      return {
+        loginId,
+        secret: p.secret,
+        apiBase: String(p.apiBase || ""),
+        ...(typeof p.linkUserId === "string" ? { linkUserId: p.linkUserId } : {}),
+      };
     }
   } catch {
     /* rien d'exploitable */
@@ -106,9 +152,13 @@ function takePending(): SsoPending | null {
   return null;
 }
 
-/** Retour de Keycloak trouvé dans l'adresse, pour une connexion lancée ici. */
+/**
+ * Retour de Keycloak trouvé dans l'adresse. `pending` null : un code est
+ * arrivé pour une connexion lancée ailleurs (autre navigateur, connexion
+ * oubliée) — il ne peut pas être échangé ici, la personne doit recommencer.
+ */
 export interface SsoReturn {
-  pending: SsoPending;
+  pending: SsoPending | null;
   code: string | null;
   error: string | null;
 }
@@ -128,9 +178,12 @@ function readSsoReturn(): SsoReturn | null {
   const code = params.get("sso_code");
   const error = params.get("sso_error");
   if (!login || (!code && !error)) return null;
-  const pending = takePending();
-  // Lancée ailleurs (autre onglet, lien recopié) : ignorée sans bruit.
-  if (!pending || pending.loginId !== login) return null;
+  const pending = takePending(login);
+  // Erreur d'une connexion inconnue ici (retour arrière vers Keycloak après
+  // une connexion réussie : sso_error=expired, lien recopié…) : ignorée sans
+  // bruit, la session éventuelle reprend. Un CODE sans connexion en attente,
+  // en revanche, est une connexion qui ne peut pas aboutir : à dire.
+  if (!pending && !code) return null;
   return { pending, code, error };
 }
 
@@ -159,10 +212,21 @@ function exchangeOnce(pending: SsoPending, code: string): Promise<SsoSession> {
   return p;
 }
 
+/**
+ * « Relier mon compte Keycloak » ne doit jamais faire changer de compte : le
+ * serveur l'interdit déjà (email_mismatch) ; garde-fou si la session obtenue
+ * était malgré tout celle d'un autre compte (elle est alors abandonnée).
+ */
+function checkLinked(session: SsoSession, linkUserId: string | undefined): SsoSession {
+  if (linkUserId && session.user.id !== linkUserId) throw new SsoError("email_mismatch");
+  return session;
+}
+
 /** Termine la connexion web revenue de Keycloak (voir ssoReturnOnce). */
 export async function completeSsoReturn(ret: SsoReturn): Promise<SsoSession> {
+  if (!ret.pending) throw new SsoError("elsewhere");
   if (ret.error || !ret.code) throw new SsoError(ret.error || "server_error");
-  return exchangeOnce(ret.pending, ret.code);
+  return checkLinked(await exchangeOnce(ret.pending, ret.code), ret.pending.linkUserId);
 }
 
 // ── Lancement ──────────────────────────────────────────────────────────────
@@ -174,24 +238,32 @@ interface DesktopCallback {
   error?: string | null;
 }
 
-async function startWebSso(apiBase: string): Promise<null> {
+async function startWebSso(apiBase: string, linkUserId?: string): Promise<null> {
   const returnTo = window.location.origin + window.location.pathname;
-  const res = await api.ssoStart({ returnTo, client: "web" });
-  if (!savePending({ loginId: res.loginId, secret: res.secret, apiBase })) {
-    throw new SsoError("server_error");
-  }
+  const res = await api.ssoStart({ returnTo, client: "web", link: !!linkUserId });
+  const pending: SsoPending = { loginId: res.loginId, secret: res.secret, apiBase };
+  if (linkUserId) pending.linkUserId = linkUserId;
+  if (!savePending(pending)) throw new SsoError("server_error");
   window.location.assign(res.url);
   return null;
 }
 
 async function startDesktopSso(
   signal: AbortSignal,
-  onWaiting: () => void
+  onWaiting: () => void,
+  linkUserId?: string
 ): Promise<SsoSession> {
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
   let unlisten: (() => void) | null = null;
   let delivered = false;
+  // Port de la page locale ouverte par CETTE connexion : les commandes Rust ne
+  // touchent qu'à elle (une connexion abandonnée n'arrête pas une plus récente).
+  let port: number | undefined;
+  // Annulée (✕ du bandeau, démontage…) pendant une étape : on s'arrête là.
+  const checkAborted = () => {
+    if (signal.aborted) throw new SsoError("aborted");
+  };
   try {
     // À l'écoute AVANT d'ouvrir le navigateur : le retour peut être immédiat
     // (session Keycloak déjà ouverte dans le navigateur).
@@ -209,16 +281,24 @@ async function startDesktopSso(
         .then(stop)
         .catch(() => {});
     };
-    if (signal.aborted) throw new SsoError("aborted");
+    checkAborted();
 
-    const port = await invoke<number>("sso_loopback_start");
-    const res = await api.ssoStart({ returnTo: `http://127.0.0.1:${port}/sso`, client: "desktop" });
-    if (signal.aborted) throw new SsoError("aborted");
+    port = await invoke<number>("sso_loopback_start");
+    const res = await api.ssoStart({
+      returnTo: `http://127.0.0.1:${port}/sso`,
+      client: "desktop",
+      link: !!linkUserId,
+    });
+    checkAborted();
     // Le mini serveur local n'acceptera que le retour de CETTE connexion (un
     // autre `GET /sso` sur le port, venu d'une autre session du TSE, ne
     // l'arrête pas) : à lui dire avant d'ouvrir le navigateur.
-    await invoke("sso_loopback_expect", { login: res.loginId });
+    await invoke("sso_loopback_expect", { port, login: res.loginId });
+    checkAborted();
     if (!(await openExternal(res.url))) throw new SsoError("server_error");
+    // Annulée pendant l'ouverture du navigateur : trop tard pour l'empêcher de
+    // s'ouvrir, mais la connexion s'arrête ici (pas d'attente de 10 min).
+    checkAborted();
     onWaiting();
 
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -226,8 +306,11 @@ async function startDesktopSso(
     const payload = await Promise.race([
       callback,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new SsoError("expired")), SSO_TIMEOUT_MS);
         onAbort = () => reject(new SsoError("aborted"));
+        // L'évènement « abort » ne part qu'une fois : déjà annulée, on le
+        // manquerait et l'attente irait jusqu'au bout des 10 min.
+        if (signal.aborted) return onAbort();
+        timer = setTimeout(() => reject(new SsoError("expired")), SSO_TIMEOUT_MS);
         signal.addEventListener("abort", onAbort, { once: true });
       }),
     ]).finally(() => {
@@ -241,11 +324,16 @@ async function startDesktopSso(
     if (payload.login !== res.loginId) throw new SsoError("server_error");
     if (payload.error) throw new SsoError(payload.error);
     if (!payload.code) throw new SsoError("server_error");
-    return await api.ssoExchange({ loginId: res.loginId, code: payload.code, secret: res.secret });
+    const session = await api.ssoExchange({
+      loginId: res.loginId,
+      code: payload.code,
+      secret: res.secret,
+    });
+    return checkLinked(session, linkUserId);
   } finally {
     unlisten?.();
     // Fin sans retour (annulation, délai, erreur) : le mini serveur s'arrête.
-    if (!delivered) invoke("sso_loopback_cancel").catch(() => {});
+    if (!delivered && port !== undefined) invoke("sso_loopback_cancel", { port }).catch(() => {});
   }
 }
 
@@ -255,14 +343,20 @@ async function startDesktopSso(
  * chez Keycloak (résout null, le retour est traité au rechargement). App de
  * bureau : résout avec la session une fois la connexion faite dans le
  * navigateur. Lève une SsoError (ou l'erreur de l'API) sinon.
+ * `link` (« Relier mon compte Keycloak ») : identifiant du compte de la
+ * session en cours, la seule à laquelle la connexion peut mener.
  */
 export async function startSso(
   apiBase: string,
-  { signal, onWaiting }: { signal: AbortSignal; onWaiting: () => void }
+  {
+    signal,
+    onWaiting,
+    link,
+  }: { signal: AbortSignal; onWaiting: () => void; link?: string }
 ): Promise<SsoSession | null> {
   const base = setApiBaseUrl(apiBase);
   if (!base) throw new SsoError("no_server");
-  return isTauri() ? startDesktopSso(signal, onWaiting) : startWebSso(base);
+  return isTauri() ? startDesktopSso(signal, onWaiting, link) : startWebSso(base, link);
 }
 
 /** État d'un bouton « Se connecter avec Keycloak ». */
@@ -298,7 +392,7 @@ export function useSsoLogin(
   }, []);
 
   const start = useCallback(
-    async (apiBase: string) => {
+    async (apiBase: string, opts: { link?: string } = {}) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -307,14 +401,17 @@ export function useSsoLogin(
       try {
         const session = await startSso(apiBase, {
           signal: controller.signal,
-          onWaiting: () => setPhase("waiting"),
+          onWaiting: () => {
+            if (abortRef.current === controller) setPhase("waiting");
+          },
+          link: opts.link,
         });
         // Web : la page s'en va, on reste « en cours » jusque-là.
         if (!session) return;
         setPhase("idle");
         await onSession(session);
       } catch (e) {
-        if (abortRef.current !== controller) return; // relancée entre-temps
+        if (abortRef.current !== controller) return; // relancée ou annulée entre-temps
         setPhase("idle");
         if (isSsoAbort(e)) return;
         const code = ssoErrorCode(e);
@@ -330,8 +427,11 @@ export function useSsoLogin(
     [onSession]
   );
 
+  // Oubliée aussitôt : un échec qui arriverait ensuite (délai, refus) de la
+  // connexion annulée n'affiche rien.
   const cancel = useCallback(() => {
     abortRef.current?.abort();
+    abortRef.current = null;
     setPhase("idle");
   }, []);
 

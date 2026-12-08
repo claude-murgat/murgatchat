@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import type { Socket } from "socket.io-client";
 import { api, getToken, setToken, checkContract } from "./api.ts";
 import { NotificationEventSchema } from "../../shared/contracts.ts";
-import { getSocket, closeSocket } from "./socket.ts";
+import { getSocket, closeSocket, setSocketToken } from "./socket.ts";
 import {
   notify,
   isWindowFocused,
@@ -39,6 +39,7 @@ import UpdateBanner from "./components/UpdateBanner.tsx";
 import InstallPwaBanner from "./components/InstallPwaBanner.tsx";
 import SsoNudgeBanner from "./components/SsoNudgeBanner.tsx";
 import {
+  SsoError,
   completeSsoReturn,
   ssoErrorCode,
   ssoErrorMessage,
@@ -408,8 +409,12 @@ export default function App() {
   // Desktop (Tauri): auto-update via the updater plugin. On launch, check the
   // signed GitHub release endpoint; if a newer version exists, surface the SAME
   // banner with an "Installer" action (download + install + relaunch).
+  // Au lancement, connecté ou non : le bandeau s'affiche aussi sur l'écran de
+  // connexion. Une app déconnectée (session expirée…) doit pouvoir se mettre à
+  // jour, surtout quand le serveur n'accepte plus que des connexions que sa
+  // version ne sait pas faire (mot de passe coupé au profit de Keycloak).
   useEffect(() => {
-    if (!user || !isTauri()) return;
+    if (!isTauri()) return;
     let cancelled = false;
     checkDesktopUpdate().then((update) => {
       if (cancelled || !update) return;
@@ -419,7 +424,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, []);
 
   // Ne dépend que de l'IDENTIFIANT de l'utilisateur : un `setUser` (ne pas
   // déranger, profil, préférences) ne doit pas recréer le socket. Un nouveau
@@ -916,25 +921,21 @@ export default function App() {
   }, []);
 
   // Session obtenue par le bandeau « Relier mon compte Keycloak » (app de
-  // bureau : sans quitter la page). Elle remplace celle en cours ; si Keycloak
-  // mène à un AUTRE compte du chat, on repart de zéro, socket compris (il est
-  // authentifié pour l'ancien compte).
+  // bureau : sans quitter la page). Toujours le MÊME compte (le serveur refuse
+  // tout autre résultat : email_mismatch / conflict) : jamais de bascule vers un
+  // autre compte du chat, garde-fou compris. Le nouveau jeton remplace l'ancien,
+  // socket compris (il le renvoie à chaque reconnexion).
   const onSsoSession = useCallback(
     (session: SsoSession) => {
-      if (session.user.id !== userId) {
-        closeSocket();
-        setSocket(null);
-        setChannels([]);
-        setActiveChannelId(null);
-        setChannelsReady(false);
-        restorePendingRef.current = true;
-      }
+      if (session.user.id !== userId) throw new SsoError("email_mismatch");
       setToken(session.token);
+      setSocketToken(session.token);
       setUser(session.user);
       setSsoError(null);
     },
     [userId]
   );
+  const clearSsoError = useCallback(() => setSsoError(null), []);
 
   const onLogout = useCallback(async () => {
     // Désabonner le push AVANT d'effacer le token : l'appel serveur de
@@ -955,6 +956,8 @@ export default function App() {
     setActiveChannelId(null);
     setChannelsReady(false);
     restorePendingRef.current = true;
+    // Un échec Keycloak d'avant n'a rien à faire sur le nouvel écran de connexion.
+    setSsoError(null);
   }, []);
 
   // Fin de session imposée par le serveur : compte désactivé ou supprimé par un
@@ -1228,6 +1231,27 @@ export default function App() {
     );
   }
 
+  const showUpdate =
+    updateInfo?.updateAvailable && updateInfo.latest !== dismissedVersion;
+  const updateBanner = showUpdate ? (
+    <UpdateBanner
+      info={updateInfo}
+      onDismiss={() => setDismissedVersion(updateInfo.latest)}
+      onDesktopInstall={async () => {
+        const update = desktopUpdateRef.current;
+        if (!update) return;
+        try {
+          await installDesktopUpdate(update);
+        } catch (e: any) {
+          // `any` assumé : l'erreur remontée par l'updater n'a pas de forme
+          // garantie et on ne fait que l'afficher telle quelle — la narrower
+          // (`instanceof Error`) changerait le message affiché.
+          alert("Échec de la mise à jour : " + (e?.message || e));
+        }
+      }}
+    />
+  ) : null;
+
   if (!user) {
     return (
       <Login
@@ -1236,37 +1260,24 @@ export default function App() {
         onRetryResume={() => setResumeKey((k) => k + 1)}
         sessionNotice={sessionNotice}
         ssoError={ssoError}
+        topBanner={updateBanner}
       />
     );
   }
 
   const activeChannel = channels.find((c) => c.id === activeChannelId) || null;
-  const showUpdate =
-    updateInfo?.updateAvailable && updateInfo.latest !== dismissedVersion;
 
   return (
     <div className="h-screen w-screen flex flex-col bg-aubergine-900">
-      {showUpdate && (
-        <UpdateBanner
-          info={updateInfo}
-          onDismiss={() => setDismissedVersion(updateInfo.latest)}
-          onDesktopInstall={async () => {
-            const update = desktopUpdateRef.current;
-            if (!update) return;
-            try {
-              await installDesktopUpdate(update);
-            } catch (e: any) {
-              // `any` assumé : l'erreur remontée par l'updater n'a pas de forme
-              // garantie et on ne fait que l'afficher telle quelle — la narrower
-              // (`instanceof Error`) changerait le message affiché.
-              alert("Échec de la mise à jour : " + (e?.message || e));
-            }
-          }}
-        />
-      )}
+      {updateBanner}
       {/* Passage à Keycloak (se masque seul pour un compte déjà relié). */}
       {ssoConfig?.enabled && (
-        <SsoNudgeBanner user={user} initialError={ssoError} onSession={onSsoSession} />
+        <SsoNudgeBanner
+          user={user}
+          initialError={ssoError}
+          onInitialErrorTaken={clearSsoError}
+          onSession={onSsoSession}
+        />
       )}
       {/* Mobile web only (self-gates): invite to install the PWA, bottom of screen. */}
       <InstallPwaBanner />
@@ -1445,7 +1456,12 @@ export default function App() {
         />
       )}
 
-      {showInvite && <InviteModal onClose={() => setShowInvite(false)} />}
+      {showInvite && (
+        <InviteModal
+          passwordLogin={ssoConfig?.passwordLogin ?? true}
+          onClose={() => setShowInvite(false)}
+        />
+      )}
       {showProfile && (
         <ProfileModal
           user={user}

@@ -2357,15 +2357,28 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      le client), `GET /auth/sso/directory` et `PUT /auth/sso/settings` (admin). Comptes
      rapprochés par l'identifiant Keycloak, puis par e-mail vérifié ; création à la première
      connexion ; les rôles `admin-apps` / `murgatchat:admin` donnent l'admin ; dernière
-     connexion et méthode (mot de passe / Keycloak) suivies par compte. Activé par les cinq
-     variables `KEYCLOAK_*` (vides = comportement inchangé). Tests : `server/test/http/sso.test.js`
-     et `server/test/unit/sso.test.js` contre un faux Keycloak sans dépendance
-     (`tools/fake-oidc/fake-oidc.mjs`).
+     connexion et méthode (mot de passe / Keycloak) suivies par compte — une connexion
+     Keycloak n'est comptée qu'à l'échange du code, quand une session s'ouvre (pas pour une
+     connexion annulée ou abandonnée). « Relier mon compte Keycloak » (`link: true`, jeton de
+     la session exigé) ne mène qu'au compte de la session : adresse Keycloak différente →
+     `email_mismatch`, sans second compte ni bascule ; compte Keycloak relié ailleurs →
+     `conflict`. Web : un retour sur une connexion terminée ou expirée (retour arrière vers
+     Keycloak) revient au chat (`sso_error=expired`). Une invitation en attente passe à
+     « Inscrit » à la première connexion Keycloak ; les invitations sont refusées une fois le
+     mot de passe coupé. Activé par les cinq variables `KEYCLOAK_*` (vides = comportement
+     inchangé). Tests : `server/test/http/sso.test.js` et `server/test/unit/sso.test.js`
+     contre un faux Keycloak sans dépendance (`tools/fake-oidc/fake-oidc.mjs`).
 201. **Écran de connexion** — « Se connecter avec Keycloak » sous « Compte Charles Murgat »,
      puis « ou avec un mot de passe » ; une fois le mot de passe coupé, l'écran se réduit au
-     bouton Keycloak. Web et PWA : aller-retour par Keycloak, la session en cours est gardée
-     dans `sessionStorage` (`chat_sso_pending`) et l'adresse est nettoyée au retour. Erreurs
-     en français (connexion annulée, e-mail non vérifié, compte désactivé, conflit…).
+     bouton Keycloak, avec « Pas de compte Keycloak ? Demandez-le à l'informatique. », et un
+     ancien lien d'invitation ou de réinitialisation dit pourquoi le formulaire a disparu.
+     Web et PWA : aller-retour par Keycloak, la connexion en cours est gardée dans le
+     stockage local (`chat_sso_pending:<loginId>`, une heure au plus) pour qu'un retour
+     arrivé dans un autre onglet (lien e-mail de Keycloak) aboutisse aussi ; venu d'un autre
+     navigateur, un message demande de recommencer ; l'adresse est nettoyée au retour.
+     Erreurs en français (connexion annulée, e-mail non vérifié, compte désactivé, conflit,
+     adresse différente…). App de bureau : le bandeau de mise à jour s'affiche aussi sur
+     l'écran de connexion (une app déconnectée doit pouvoir se mettre à jour).
 202. **App de bureau** — la connexion s'ouvre dans le navigateur du poste ; l'app attend
      « Connexion en cours dans votre navigateur… » (bouton « Annuler ») et reçoit le retour sur
      une page locale `http://127.0.0.1:<port>/sso` ouverte le temps de la connexion (10 min au
@@ -2375,21 +2388,37 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      `sso_loopback.rs` (bibliothèque standard seule, testée avec `rustc --test` ; n'accepte
      que le retour de la connexion attendue, 5 s au plus par requête) et `sso.rs` (commandes
      `sso_loopback_start` / `sso_loopback_expect` / `sso_loopback_cancel`, évènement
-     `sso:callback`).
+     `sso:callback` ; `expect` et `cancel` ne touchent qu'à l'écoute du port de leur
+     connexion). Une connexion annulée pendant ses dernières étapes (✕ du bandeau pendant
+     l'ouverture du navigateur) s'arrête sur-le-champ, sans attendre 10 min ni réafficher
+     « La connexion a expiré ».
 203. **Bandeau « Le chat passe à la connexion Keycloak »** — pour un compte pas encore relié
      ou connecté par mot de passe : « Relier mon compte Keycloak », « Pas de compte Keycloak ?
-     Demandez-le à l'informatique. » ; masquable 7 jours.
+     Demandez-le à l'informatique. » ; masquable 7 jours. Ne fait jamais changer de compte :
+     adresse Keycloak différente → « L'adresse de votre compte Keycloak ne correspond pas à
+     celle de votre compte du chat… » et la session reste ; l'app de bureau passe le
+     nouveau jeton au socket (une session reliée ne se ferme pas à l'expiration de l'ancien
+     jeton) ; un message d'échec ne réapparaît pas sur l'écran de connexion après une
+     déconnexion.
 204. **Onglet « Keycloak » de l'administration** — chaque compte du chat face à l'annuaire
      Keycloak (relié, dans Keycloak mais pas encore relié, e-mail non vérifié, désactivé dans
      Keycloak, absent), filtre « À traiter », « Actualiser », « Exporter les absents (CSV) »
      pour l'informatique, raison affichée quand l'annuaire est inaccessible, et l'interrupteur
      « Connexion par mot de passe » (confirmation avant de couper, qui rappelle le TSE et
-     l'APK). Badge « Keycloak » dans la liste des utilisateurs ; le profil ne propose plus de
-     changer un mot de passe inexistant ou inutilisable.
+     l'APK et compte, parmi les comptes actifs, ceux qui perdront l'accès par raison —
+     absent, adresse non vérifiée, désactivé dans Keycloak — ou prévient quand l'annuaire
+     n'a pas pu être vérifié). L'export CSV ne liste que les comptes actifs. Badge
+     « Keycloak » dans la liste des utilisateurs ; le profil ne propose plus de changer un
+     mot de passe inexistant ou inutilisable ; « Supprimer définitivement » prévient que la
+     personne reviendrait par Keycloak avec un nouveau compte (la désactivation, elle, garde
+     l'accès fermé) ; « Inviter un utilisateur » explique, mot de passe coupé, que les
+     comptes viennent de Keycloak.
 205. **e2e et docs** — service `oidc-e2e` (faux Keycloak, port 9001) dans
-     `docker-compose.e2e.yml`, attendu par la CI ; `e2e/tests/sso.spec.js` (7 parcours, dont
+     `docker-compose.e2e.yml`, attendu par la CI ; `e2e/tests/sso.spec.js` (11 parcours, dont
      l'app de bureau avec un faux `__TAURI_INTERNALS__`). [docs/keycloak.md](docs/keycloak.md) :
-     fiche pour l'administrateur Keycloak, variables de prod et déroulé de la bascule.
+     fiche pour l'administrateur Keycloak, variables de prod, déroulé de la bascule (dont les
+     apps de bureau déconnectées à prévenir avant de couper le mot de passe) et réparation
+     d'un compte dont l'adresse diffère entre le chat et Keycloak.
      **À vérifier à la main** : la page locale de l'app de bureau sous Windows (dont le TSE)
      et Linux, l'APK (retour `com.charlesmurgat.chat://sso`, pas encore côté appli Android).
 

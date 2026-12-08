@@ -334,11 +334,14 @@ export const api = {
   // pas encore enregistrée (vide : le serveur enregistré).
   ssoConfig: (baseUrl?: string): Promise<SsoConfig> =>
     request("/auth/sso/config", { auth: false, base: normalizeBaseUrl(baseUrl) || undefined }),
+  // `link` (« Relier mon compte Keycloak ») : envoyée avec le jeton de la
+  // session, à laquelle seule la connexion pourra mener ; sinon sans jeton.
   ssoStart: (body: {
     returnTo: string;
     client: "web" | "desktop" | "android";
+    link?: boolean;
   }): Promise<SsoStartResponse> =>
-    request("/auth/sso/start", { method: "POST", body, auth: false }),
+    request("/auth/sso/start", { method: "POST", body, auth: !!body.link }),
   // Même réponse que login : { token, user }.
   ssoExchange: (body: {
     loginId: string;

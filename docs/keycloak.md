@@ -31,10 +31,20 @@ il a des clients natifs (app de bureau, APK Android).
    Pour l'app de bureau et l'APK, le serveur affiche d'abord une page « Connecter
    l'application Chat de bureau (ou Android) en tant que *nom* ? » (compte, heure de la
    demande) : le code n'est émis qu'après « Connecter » ; « Annuler » arrête la connexion.
+
+   Web/PWA : un retour sur une connexion déjà terminée ou expirée (retour arrière depuis
+   le chat vers la page Keycloak, qui renvoie aussitôt quand sa session est ouverte ; plus
+   de 10 minutes passées chez Keycloak) ramène dans le chat plutôt que sur une page
+   d'erreur. Le retour peut arriver dans un autre onglet du même navigateur (lien « mot de
+   passe oublié » ou de vérification d'adresse de Keycloak ouvert depuis la messagerie) :
+   la connexion y aboutit. Dans un autre navigateur, l'écran de connexion demande de
+   recommencer.
 4. Seul ce client, qui détient le secret, peut échanger le code contre la session
    habituelle du chat (`POST /auth/sso/exchange`). Sur le TSE, une autre session qui
    intercepterait le code d'une connexion lancée par quelqu'un d'autre ne peut donc rien
-   en faire.
+   en faire. La connexion n'est comptée (dernière connexion, méthode « Keycloak ») qu'à
+   cet échange : une connexion annulée sur la page de confirmation, abandonnée ou jamais
+   échangée n'apparaît pas dans l'onglet « Keycloak ».
 
 Comment le compte du chat est trouvé, dans l'ordre :
 
@@ -43,12 +53,51 @@ Comment le compte du chat est trouvé, dans l'ordre :
 - sinon le compte de **même adresse e-mail**, si Keycloak la dit vérifiée : il est relié ;
 - sinon un compte est créé : identifiant tiré du nom d'utilisateur Keycloak (minuscules,
   sans accents, `-2`, `-3`… en cas de doublon), nom affiché tiré du nom complet, sans mot
-  de passe ; il rejoint « Général » et reçoit « Mes notes », comme une inscription.
+  de passe ; il rejoint « Général » et reçoit « Mes notes », comme une inscription. Une
+  invitation encore en attente pour cette adresse passe à « Inscrit ».
 
-Un compte désactivé dans le chat le reste : la connexion est refusée. Les admins restent
-gérés dans le chat ; en plus, le rôle de royaume `admin-apps` ou le rôle de client
-`murgatchat:admin` rend admin à la connexion (jamais l'inverse : un admin n'est pas
-rétrogradé par Keycloak).
+**« Relier mon compte Keycloak »** (bandeau affiché à qui se connecte encore par mot de
+passe) lance la même connexion, mais pour le compte de la session ouverte : elle ne peut
+mener qu'à **ce** compte. Si l'adresse e-mail de Keycloak n'est pas celle du compte du
+chat, rien n'est créé ni relié et la session ne change pas : « L'adresse de votre compte
+Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié.
+Contactez un administrateur. » (voir [Adresse différente](#adresse-différente-entre-le-chat-et-keycloak)).
+Si ce compte Keycloak est déjà relié à un autre compte du chat : « déjà relié à un autre
+compte du chat ».
+
+Un compte désactivé dans le chat le reste : la connexion est refusée. **Supprimer** le
+compte, en revanche, rouvre l'accès : la personne, si elle est encore dans le royaume,
+revient avec un nouveau compte du chat (vide) à sa prochaine connexion Keycloak, comme
+tout compte du royaume. Pour lui fermer le chat, laissez le compte désactivé (ou faites
+retirer son compte Keycloak) ; la confirmation de « Supprimer définitivement » le
+rappelle. Les admins restent gérés dans le chat ; en plus, le rôle de royaume `admin-apps`
+ou le rôle de client `murgatchat:admin` rend admin à la connexion (jamais l'inverse : un
+admin n'est pas rétrogradé par Keycloak).
+
+### Adresse différente entre le chat et Keycloak
+
+Le rapprochement se fait par l'adresse e-mail. Une personne invitée dans le chat avec une
+autre adresse que celle de son compte Keycloak (adresse personnelle, alias, faute de
+frappe) apparaît « Absent de Keycloak » dans l'onglet « Keycloak », et « Relier mon compte
+Keycloak » lui répond que les adresses ne correspondent pas. Ne pas faire créer de second
+compte Keycloak : aligner l'adresse du chat sur celle de Keycloak (pas encore d'écran pour
+cela, en SQL sur la base du chat) :
+
+```sql
+UPDATE "User" SET email = '<adresse Keycloak>' WHERE email = '<adresse du chat>';
+```
+
+La personne clique ensuite de nouveau « Relier mon compte Keycloak » (ou se connecte avec
+Keycloak) : son compte est relié, historique compris.
+
+Si elle s'est déjà connectée par le bouton « Se connecter avec Keycloak » de l'écran de
+connexion (après la bascule, par exemple), un **second compte**, vide, a été créé avec
+l'adresse Keycloak. Pour revenir à l'original : désactiver puis « Supprimer
+définitivement » ce doublon dans l'administration (il libère l'adresse et le lien
+Keycloak), puis aligner l'adresse de l'original comme ci-dessus ; sa prochaine connexion
+Keycloak le relie. Dernier recours si le doublon doit rester :
+`UPDATE "User" SET "keycloakSub" = NULL, email = '<autre adresse>' WHERE id = '<doublon>';`
+avant d'aligner l'original.
 
 ### Risque restant : une connexion lancée par un tiers (TSE, Android)
 
@@ -164,28 +213,48 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
    - *Dans Keycloak, pas encore relié* : sera relié à sa première connexion Keycloak.
    - *E-mail non vérifié* : faire vérifier l'adresse dans Keycloak.
    - *Désactivé dans Keycloak* : à réactiver chez Keycloak, ou à désactiver dans le chat.
-   - *Absent de Keycloak* : aucun compte Keycloak avec cette adresse, ou le compte
-     Keycloak auquel le compte du chat était relié a été supprimé. Dans ce dernier cas, si
+   - *Absent de Keycloak* : aucun compte Keycloak avec cette adresse — souvent une
+     personne qui a un compte Keycloak sous **une autre adresse** (voir [Adresse
+     différente](#adresse-différente-entre-le-chat-et-keycloak)) —, ou le compte Keycloak
+     auquel le compte du chat était relié a été supprimé. Dans ce dernier cas, si
      l'informatique recrée la personne, sa connexion Keycloak sera refusée (« déjà relié à un
      autre compte du chat ») tant que l'ancien lien n'est pas effacé dans la base :
      `UPDATE "User" SET "keycloakSub" = NULL WHERE email = '<adresse>';`
    - *Inconnu* : annuaire injoignable, la raison est affichée (souvent le rôle
      `view-users` manquant).
    Le filtre « À traiter » masque les comptes reliés ; la dernière connexion et sa méthode
-   (mot de passe / Keycloak) disent qui est passé.
+   (mot de passe / Keycloak) disent qui est passé (une connexion Keycloak n'est comptée
+   qu'une fois la session ouverte).
 3. **Envoyer les absents à l'informatique** : « Exporter les absents (CSV) » (séparateur
-   `;`, ouvrable dans Excel) ; l'informatique crée les comptes, avec la même adresse e-mail
-   que dans le chat pour que l'historique suive.
+   `;`, ouvrable dans Excel ; seulement les comptes actifs, un compte désactivé dans le chat
+   n'est pas à recréer) ; l'informatique crée les comptes, avec la même adresse e-mail que
+   dans le chat pour que l'historique suive. Une personne qui a déjà un compte Keycloak sous
+   une autre adresse : pas de second compte, aligner l'adresse du chat ([Adresse
+   différente](#adresse-différente-entre-le-chat-et-keycloak)).
 4. **Mettre à jour les clients** : les anciennes versions de l'app de bureau et de l'APK
    n'ont pas le bouton Keycloak.
    - TSE partagé : un **admin** doit installer la nouvelle version (les comptes standard
      ne se mettent pas à jour eux-mêmes) ;
-   - postes Windows et Linux : bandeau de mise à jour de l'app ;
+   - postes Windows et Linux : bandeau de mise à jour de l'app, **seulement quand l'app
+     est connectée** dans les versions antérieures à celle qui apporte Keycloak. Une app
+     de ces versions déconnectée (déconnexion, session expirée au bout de 30 jours) ne
+     propose aucune mise à jour et, une fois le mot de passe coupé, ne peut plus se
+     connecter : envoyer aux utilisateurs du bureau le lien de l'installeur
+     (`DOWNLOAD_URL`) et l'adresse du web app, et laisser le mot de passe actif au moins
+     30 jours après la diffusion de la nouvelle version. À partir de cette version, le
+     bandeau de mise à jour apparaît aussi sur l'écran de connexion ;
    - Android : mise à jour depuis l'appli (bouton « Installer »).
 5. **Couper le mot de passe** : onglet « Keycloak » → interrupteur « Connexion par mot de
-   passe » → confirmer. Les sessions ouvertes restent ouvertes ; connexion, inscription,
-   mot de passe oublié et changement de mot de passe sont refusés ; l'écran de connexion ne
-   montre plus que le bouton Keycloak. L'interrupteur se rallume de la même façon.
+   passe » → confirmer. La confirmation compte, parmi les comptes actifs, ceux qui ne
+   pourront plus se connecter (absents de Keycloak, adresse non vérifiée, désactivés dans
+   Keycloak), ou prévient quand l'annuaire n'a pas pu être vérifié. Les sessions ouvertes
+   restent ouvertes ; connexion, inscription, mot de passe oublié et changement de mot de
+   passe sont refusés ; l'écran de connexion ne montre plus que le bouton Keycloak, avec
+   « Pas de compte Keycloak ? Demandez-le à l'informatique. ». Les invitations aussi sont
+   refusées (les comptes viennent de Keycloak, à la première connexion) ; « Inviter un
+   utilisateur » l'explique, et un ancien lien d'invitation ouvre l'écran de connexion
+   avec « Les inscriptions passent désormais par Keycloak ». L'interrupteur se rallume de
+   la même façon.
 6. **Secours** (panne de Keycloak) : `PASSWORD_LOGIN_FORCE=1` dans le `.env`, puis
    `docker compose up -d server` : le mot de passe redevient permis quel que soit
    l'interrupteur. Retirer la variable une fois Keycloak revenu.

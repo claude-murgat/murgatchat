@@ -47,7 +47,8 @@ model User {
   supportConversations SupportConversation[]
   pollOptionsAdded PollOption[]
   pollVotes   PollVote[]
-  ssoLogins   SsoLogin[]
+  ssoLogins   SsoLogin[] @relation("SsoLoginUser")
+  ssoLinks    SsoLogin[] @relation("SsoLoginLink")
 }
 
 model Channel {
@@ -404,13 +405,18 @@ model SsoLogin {
   // qu'une fois la connexion confirmée sur cette page.
   confirmHash  String?
   userId       String?
+  // Lancée par « Relier mon compte Keycloak » (bandeau, session ouverte) : le
+  // compte du chat à relier. La connexion ne doit alors mener qu'à CE compte :
+  // jamais de création ni de bascule vers un autre (refus email_mismatch).
+  linkUserId   String?
   // Raison d'un échec renvoyée au client (sso_error) : plus d'échange possible.
   error        String?
   createdAt    DateTime  @default(now())
   expiresAt    DateTime
   consumedAt   DateTime?
 
-  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User? @relation("SsoLoginUser", fields: [userId], references: [id], onDelete: Cascade)
+  linkUser User? @relation("SsoLoginLink", fields: [linkUserId], references: [id], onDelete: Cascade)
 
   @@index([expiresAt])
 }

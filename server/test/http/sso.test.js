@@ -86,11 +86,17 @@ beforeEach(async () => {
   await ensureDefaultChannel();
 });
 
-async function start(body = { returnTo: WEB_RETURN, client: "web" }) {
-  const res = await request(app).post("/auth/sso/start").send(body);
+async function start(body = { returnTo: WEB_RETURN, client: "web" }, token = null) {
+  const req = request(app).post("/auth/sso/start");
+  if (token) req.set("Authorization", `Bearer ${token}`);
+  const res = await req.send(body);
   expect(res.status).toBe(200);
   return res.body;
 }
+
+// « Relier mon compte Keycloak » : depuis la session `token`.
+const startLink = (token, body = { returnTo: WEB_RETURN, client: "web" }) =>
+  start({ ...body, link: true }, token);
 
 // Le navigateur sur la page Keycloak, puis de retour sur /auth/sso/callback.
 async function browse(started, username, { cancel = false } = {}) {
@@ -123,8 +129,8 @@ function confirmForm(res) {
 const confirm = (form, action = "connect") =>
   request(app).post("/auth/sso/confirm").type("form").send({ ...form, action });
 
-async function ssoLogin(username, startBody) {
-  const started = await start(startBody);
+async function ssoLogin(username, startBody, { linkToken = null } = {}) {
+  const started = linkToken ? await startLink(linkToken, startBody) : await start(startBody);
   let res = await browse(started, username);
   if (res.status === 200) res = await confirm(confirmForm(res));
   const { loc, q } = landing(res);
@@ -487,6 +493,101 @@ describe("SSO login: existing accounts", () => {
   });
 });
 
+describe("SSO login: « Relier mon compte Keycloak » (link intent)", () => {
+  const def = () => prisma.channel.findFirst({ where: { isDefault: true } });
+
+  it("links the session's account when the addresses match (web and desktop)", async () => {
+    await registerUser(app);
+    const bob = await registerUser(app, { email: "bob@charlesmurgat.test", username: "bob" });
+    idp.setUsers([kcUser("bob")]);
+    const started = await startLink(bob.token);
+    const row = await prisma.ssoLogin.findUnique({ where: { id: started.loginId } });
+    expect(row.linkUserId).toBe(bob.user.id);
+    const { ex } = await ssoLogin("bob", undefined, { linkToken: bob.token });
+    expect(ex.status).toBe(200);
+    expect(ex.body.user).toMatchObject({ id: bob.user.id, ssoLinked: true, lastLoginMethod: "keycloak" });
+
+    // Déjà relié : la même connexion depuis l'app de bureau (page de confirmation).
+    const desk = await ssoLogin(
+      "bob",
+      { returnTo: "http://127.0.0.1:51236/sso", client: "desktop" },
+      { linkToken: bob.token }
+    );
+    expect(desk.ex.body.user.id).toBe(bob.user.id);
+  });
+
+  it("never creates a second account when the Keycloak address differs: email_mismatch, nothing written", async () => {
+    await registerUser(app);
+    // Invitée avec son adresse personnelle ; son compte Keycloak a l'adresse de l'entreprise.
+    const alice = await registerUser(app, { email: "alice.dupont@gmail.test", username: "alice" });
+    idp.setUsers([kcUser("a.dupont")]);
+    const before = await prisma.user.findUnique({ where: { id: alice.user.id } });
+    const members = await prisma.membership.count({ where: { channelId: (await def()).id } });
+
+    const web = await ssoLogin("a.dupont", undefined, { linkToken: alice.token });
+    expect(web.error).toBe("email_mismatch");
+    expect(`${web.loc.origin}${web.loc.pathname}`).toBe(WEB_RETURN);
+    expect(await prisma.user.count()).toBe(2);
+    expect(await prisma.user.findUnique({ where: { id: alice.user.id } })).toEqual(before);
+    expect(await prisma.membership.count({ where: { channelId: (await def()).id } })).toBe(members);
+    const ex = await exchange({ loginId: web.q.sso_login, code: "x", secret: web.started.secret });
+    expect(ex.body).toEqual({ error: "invalid_code" });
+
+    // App de bureau : refus direct, sans page de confirmation.
+    const desk = await startLink(alice.token, {
+      returnTo: "http://127.0.0.1:51237/sso",
+      client: "desktop",
+    });
+    const { loc, q } = landing(await browse(desk, "a.dupont"));
+    expect(`${loc.origin}${loc.pathname}`).toBe("http://127.0.0.1:51237/sso");
+    expect(q).toEqual({ sso_login: desk.loginId, sso_error: "email_mismatch" });
+    expect(await prisma.user.count()).toBe(2);
+
+    // Sans « Relier » (écran de connexion), la même personne entre avec un
+    // nouveau compte, comme tout compte du royaume.
+    const plain = await ssoLogin("a.dupont");
+    expect(plain.ex.status).toBe(200);
+    expect(plain.ex.body.user.id).not.toBe(alice.user.id);
+  });
+
+  it("never switches to another chat account: its address (email_mismatch) or its Keycloak link (conflict)", async () => {
+    await registerUser(app);
+    const ann = await registerUser(app, { email: "ann.perso@gmail.test", username: "ann" });
+    const carl = await registerUser(app, { email: "carl@charlesmurgat.test", username: "carl" });
+    idp.setUsers([kcUser("carl"), kcUser("dora")]);
+    // L'adresse Keycloak est celle d'un AUTRE compte du chat, pas encore relié.
+    expect((await ssoLogin("carl", undefined, { linkToken: ann.token })).error).toBe(
+      "email_mismatch"
+    );
+    expect((await prisma.user.findUnique({ where: { id: carl.user.id } })).keycloakSub).toBeNull();
+
+    // Ce compte Keycloak est déjà relié à un autre compte du chat.
+    const dora = await ssoLogin("dora");
+    expect(dora.ex.status).toBe(200);
+    expect((await ssoLogin("dora", undefined, { linkToken: ann.token })).error).toBe("conflict");
+    expect((await prisma.user.findUnique({ where: { id: ann.user.id } })).keycloakSub).toBeNull();
+  });
+
+  it("needs a valid session for link: true; a token without link: true changes nothing", async () => {
+    const admin = await registerUser(app);
+    const body = { returnTo: WEB_RETURN, client: "web", link: true };
+    const none = await request(app).post("/auth/sso/start").send(body);
+    expect(none.status).toBe(401);
+    expect(none.body).toEqual({ error: "unauthorized" });
+    const bad = await request(app)
+      .post("/auth/sso/start")
+      .set("Authorization", "Bearer forged")
+      .send(body);
+    expect(bad.status).toBe(401);
+    await prisma.user.update({ where: { id: admin.user.id }, data: { status: "disabled" } });
+    expect((await authed(app, admin.token).post("/auth/sso/start").send(body)).status).toBe(401);
+    expect(await prisma.ssoLogin.count()).toBe(0);
+
+    const plain = await start({ returnTo: WEB_RETURN, client: "web" }, admin.token);
+    expect((await prisma.ssoLogin.findUnique({ where: { id: plain.loginId } })).linkUserId).toBeNull();
+  });
+});
+
 describe("SSO login: admin role", () => {
   it("grants isAdmin from the realm role admin-apps", async () => {
     await registerUser(app);
@@ -526,7 +627,7 @@ describe("SSO login: admin role", () => {
 });
 
 describe("GET /auth/sso/callback", () => {
-  it("400 page (no redirect) for an unknown, replayed or expired state", async () => {
+  it("400 page for an unknown state; a replayed or expired one goes back to the web app (sso_error=expired), not to a native app", async () => {
     const unknown = await request(app).get("/auth/sso/callback?code=abc&state=nope");
     expect(unknown.status).toBe(400);
     expect(unknown.headers["content-type"]).toMatch(/text\/html/);
@@ -546,22 +647,53 @@ describe("GET /auth/sso/callback", () => {
     expect(first.status).toBe(302);
     expect(first.headers["referrer-policy"]).toBe("no-referrer");
     expect(first.headers["cache-control"]).toBe("no-store");
+    const issued = await prisma.ssoLogin.findUnique({ where: { id: started.loginId } });
+    // Retour arrière depuis le chat vers la page Keycloak, dont la session
+    // renvoie aussitôt ici avec l'ancien `state` : de retour dans le chat (pas
+    // une page d'erreur de l'API), sans code, et la ligne n'est pas touchée.
     const replay = await request(app).get(`/auth/sso/callback${search}`);
-    expect(replay.status).toBe(400);
-    expect(replay.headers.location).toBeUndefined();
+    expect(landing(replay).q).toEqual({ sso_login: started.loginId, sso_error: "expired" });
+    expect(`${landing(replay).loc.origin}${landing(replay).loc.pathname}`).toBe(WEB_RETURN);
+    expect(await prisma.ssoLogin.findUnique({ where: { id: started.loginId } })).toEqual(issued);
+    // Le code émis au premier retour reste échangeable.
+    const ex = await exchange({
+      loginId: started.loginId,
+      code: landing(first).q.sso_code,
+      secret: started.secret,
+    });
+    expect(ex.status).toBe(200);
+    // Et après l'échange aussi.
+    expect(landing(await request(app).get(`/auth/sso/callback${search}`)).q.sso_error).toBe(
+      "expired"
+    );
 
+    // Plus de 10 min chez Keycloak.
     const late = await start();
     await prisma.ssoLogin.update({
       where: { id: late.loginId },
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
-    const lu = new URL(late.url);
-    lu.searchParams.set("login_hint", "jo");
-    const lkc = await fetch(lu, { redirect: "manual" });
-    const expired = await request(app).get(
-      `/auth/sso/callback${new URL(lkc.headers.get("location")).search}`
-    );
-    expect(expired.status).toBe(400);
+    expect(landing(await browse(late, "jo")).q).toEqual({
+      sso_login: late.loginId,
+      sso_error: "expired",
+    });
+
+    // App de bureau, Android : la page « expirée », jamais de redirection.
+    for (const body of [
+      { returnTo: "http://127.0.0.1:40124/sso", client: "desktop" },
+      { returnTo: "com.charlesmurgat.chat://sso", client: "android" },
+    ]) {
+      const native = await start(body);
+      const nu = new URL(native.url);
+      nu.searchParams.set("login_hint", "jo");
+      const nkc = await fetch(nu, { redirect: "manual" });
+      const nsearch = new URL(nkc.headers.get("location")).search;
+      expect((await request(app).get(`/auth/sso/callback${nsearch}`)).status).toBe(200);
+      const again = await request(app).get(`/auth/sso/callback${nsearch}`);
+      expect(again.status).toBe(400);
+      expect(again.headers.location).toBeUndefined();
+      expect(again.text).toContain("Ce lien de connexion a expiré.");
+    }
   });
 
   it("cancel on Keycloak → sso_error=cancelled; other errors → server_error", async () => {
@@ -655,6 +787,12 @@ describe("GET /auth/sso/callback", () => {
 
   it("desktop/Android: « Annuler » on the confirmation page cancels the login", async () => {
     await registerUser(app);
+    const noe = await registerUser(app, {
+      email: "noe@charlesmurgat.test",
+      username: "noe",
+      displayName: "Noe Test",
+    });
+    const before = await prisma.user.findUnique({ where: { id: noe.user.id } });
     idp.setUsers([kcUser("noe")]);
     const started = await start({ returnTo: "com.charlesmurgat.chat://sso", client: "android" });
     const page = await browse(started, "noe");
@@ -669,6 +807,15 @@ describe("GET /auth/sso/callback", () => {
       `com.charlesmurgat.chat://sso?sso_login=${started.loginId}&sso_error=cancelled`
     );
     expect((await confirm(form)).status).toBe(400);
+    // Aucune connexion Keycloak comptée : dernière connexion inchangée (le
+    // compte, lui, est relié par son adresse vérifiée, comme il le serait à sa
+    // prochaine vraie connexion).
+    const after = await prisma.user.findUnique({ where: { id: noe.user.id } });
+    expect(after).toMatchObject({
+      lastLoginAt: before.lastLoginAt,
+      lastLoginMethod: "password",
+      keycloakSub: "kc-noe",
+    });
 
     // Page laissée ouverte au-delà de 2 min : expirée.
     const late = await start({ returnTo: "http://127.0.0.1:51235/sso", client: "desktop" });
@@ -967,6 +1114,30 @@ describe("Password login switch", () => {
     expect((await request(app).get("/auth/sso/config")).body.passwordLogin).toBe(true);
   });
 
+  it("invitations: refused once password login is off; a pending one is honoured by a Keycloak first login", async () => {
+    const admin = await registerUser(app);
+    const inv = await authed(app, admin.token)
+      .post("/auth/invitations")
+      .send({ email: "Xavier@CharlesMurgat.test" });
+    expect(inv.status).toBe(200);
+    idp.setUsers([kcUser("xavier")]);
+    expect((await ssoLogin("xavier")).ex.status).toBe(200);
+    const list = await authed(app, admin.token).get("/auth/invitations");
+    const xavier = list.body.invitations.find((i) => i.email === "xavier@charlesmurgat.test");
+    expect(xavier.acceptedAt).toBeTruthy();
+    expect(xavier.pending).toBe(false);
+
+    await authed(app, admin.token).put("/auth/sso/settings").send({ passwordLogin: false });
+    const refused = await authed(app, admin.token)
+      .post("/auth/invitations")
+      .send({ email: "yves@charlesmurgat.test" });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toEqual({ error: "password_login_disabled" });
+    expect(await prisma.invitation.count({ where: { email: "yves@charlesmurgat.test" } })).toBe(0);
+    // La liste reste lisible.
+    expect((await authed(app, admin.token).get("/auth/invitations")).status).toBe(200);
+  });
+
   it("bootstrap registration is refused too once password login is off", async () => {
     await prisma.appSetting.create({ data: { key: "passwordLogin", value: false } });
     const res = await request(app)
@@ -1030,6 +1201,31 @@ describe("Login tracking and account fields", () => {
     expect(seen).toBeTruthy();
     expect(seen.lastLoginAt).toBeUndefined();
     expect(seen.hasPassword).toBeUndefined();
+  });
+
+  it("counts a Keycloak login only at the exchange, where a session is issued", async () => {
+    await registerUser(app);
+    const una = await registerUser(app, { email: "una@charlesmurgat.test", username: "una" });
+    const before = await prisma.user.findUnique({ where: { id: una.user.id } });
+    idp.setUsers([kcUser("una"), kcUser("vic")]);
+
+    // Web : retour de Keycloak, code jamais échangé.
+    const started = await start();
+    const { q } = landing(await browse(started, "una"));
+    let row = await prisma.user.findUnique({ where: { id: una.user.id } });
+    expect(row).toMatchObject({ keycloakSub: "kc-una", lastLoginMethod: "password" });
+    expect(row.lastLoginAt).toEqual(before.lastLoginAt);
+    const ex = await exchange({ loginId: q.sso_login, code: q.sso_code, secret: started.secret });
+    expect(ex.body.user.lastLoginMethod).toBe("keycloak");
+    row = await prisma.user.findUnique({ where: { id: una.user.id } });
+    expect(row.lastLoginMethod).toBe("keycloak");
+    expect(row.lastLoginAt.getTime()).toBeGreaterThan(before.lastLoginAt.getTime());
+
+    // Compte créé par Keycloak : pas de dernière connexion avant l'échange.
+    const vic = await start({ returnTo: "http://127.0.0.1:51238/sso", client: "desktop" });
+    confirmForm(await browse(vic, "vic"));
+    const created = await prisma.user.findUnique({ where: { keycloakSub: "kc-vic" } });
+    expect(created).toMatchObject({ lastLoginAt: null, lastLoginMethod: null });
   });
 
   it("an account created by Keycloak has no password: password login and change are refused", async () => {

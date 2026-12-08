@@ -70,13 +70,19 @@ function actionsFor(me: User, target: User): AdminAction[] {
   return out;
 }
 
-function confirmMessage({ target, action }: ConfirmAction) {
+// `ssoEnabled` : connexion Keycloak active, où tout compte du royaume entre
+// (compte créé à sa première connexion) : supprimer un compte rouvre l'accès,
+// le désactiver le garde fermé.
+function confirmMessage({ target, action }: ConfirmAction, ssoEnabled: boolean) {
   const name = target.displayName;
   if (action === "disable") {
     return `Désactiver ${name} ? Ses sessions ouvertes sont fermées sur-le-champ et le compte ne pourra plus se connecter ni accéder aux conversations. Son historique de messages est conservé ; le compte pourra ensuite être supprimé définitivement.`;
   }
   if (action === "delete") {
-    return `Supprimer définitivement ${name} ? Le compte est effacé de la base avec tous ses contenus (messages, fichiers, réactions) ; ses messages directs et ses conversations avec les experts Claude disparaissent aussi pour leurs autres participants. Les réponses des autres membres à ses messages sont conservées. Action irréversible.`;
+    const reopens = ssoEnabled
+      ? " Attention, connexion Keycloak : si la personne a encore un compte Keycloak, elle reviendra avec un nouveau compte du chat à sa prochaine connexion. Pour lui fermer l'accès, laissez plutôt le compte désactivé (ou faites retirer son compte Keycloak)."
+      : "";
+    return `Supprimer définitivement ${name} ? Le compte est effacé de la base avec tous ses contenus (messages, fichiers, réactions) ; ses messages directs et ses conversations avec les experts Claude disparaissent aussi pour leurs autres participants. Les réponses des autres membres à ses messages sont conservées. Action irréversible.${reopens}`;
   }
   return `Transférer la propriété à ${name} ? Vous deviendrez simple administrateur ; seul le nouveau propriétaire pourra vous rendre la propriété.`;
 }
@@ -219,7 +225,7 @@ export default function AdminPanelModal({
     }
   }
 
-  const confirmText = confirmAction ? confirmMessage(confirmAction) : "";
+  const confirmText = confirmAction ? confirmMessage(confirmAction, !!sso?.enabled) : "";
 
   return (
     <div className="fixed inset-0 bg-black/50 grid place-items-stretch sm:place-items-center z-50 p-0 sm:p-4" {...overlayDismiss}>

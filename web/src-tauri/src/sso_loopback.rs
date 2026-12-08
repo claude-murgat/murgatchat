@@ -22,7 +22,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Durée d'attente maximale (celle d'une connexion lancée côté serveur).
@@ -73,6 +73,77 @@ impl Pending {
 
     fn expected(&self) -> Option<String> {
         self.expected_login.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+/// L'écoute en cours de l'app (une seule à la fois), repérée par son port.
+/// Les commandes du front nomment le port de LEUR connexion : une connexion
+/// abandonnée dont la fin arrive en retard (`sso_loopback_cancel` de son
+/// `finally`) n'arrête jamais l'écoute d'une connexion lancée depuis.
+pub struct Slot {
+    current: Mutex<Option<(u16, Arc<Pending>)>>,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Slot {
+    pub const fn new() -> Self {
+        Slot { current: Mutex::new(None) }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<(u16, Arc<Pending>)>> {
+        self.current.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Arrête l'écoute en cours, quelle qu'elle soit (une autre va s'ouvrir).
+    pub fn stop_current(&self) {
+        if let Some((_, waiting)) = self.lock().take() {
+            waiting.stop();
+        }
+    }
+
+    /// Nouvelle écoute sur `port` ; une précédente encore là est arrêtée.
+    pub fn replace(&self, port: u16, waiting: Arc<Pending>) {
+        if let Some((_, old)) = self.lock().replace((port, waiting)) {
+            old.stop();
+        }
+    }
+
+    /// Arrête l'écoute du port `port`, si c'est toujours l'écoute en cours.
+    pub fn cancel(&self, port: u16) -> bool {
+        let mut current = self.lock();
+        if current.as_ref().is_some_and(|(p, _)| *p == port) {
+            if let Some((_, waiting)) = current.take() {
+                waiting.stop();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// La connexion attendue par l'écoute du port `port` ; faux si cette écoute
+    /// n'est plus celle en cours.
+    pub fn expect(&self, port: u16, login: String) -> bool {
+        match self.lock().as_ref() {
+            Some((p, waiting)) if *p == port => {
+                waiting.expect(login);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Fin de l'écoute `waiting` (retour reçu, échéance, arrêt) : oubliée si
+    /// c'est toujours l'écoute en cours (pas une plus récente).
+    pub fn release(&self, waiting: &Arc<Pending>) {
+        let mut current = self.lock();
+        if current.as_ref().is_some_and(|(_, w)| Arc::ptr_eq(w, waiting)) {
+            *current = None;
+        }
     }
 }
 
@@ -184,6 +255,9 @@ pub fn error_message(code: &str) -> &'static str {
         "email_missing" => "Votre compte Keycloak n'a pas d'adresse e-mail. Contactez l'informatique.",
         "conflict" => {
             "Ce compte Keycloak est déjà relié à un autre compte du chat. Contactez un administrateur."
+        }
+        "email_mismatch" => {
+            "L'adresse de votre compte Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié. Contactez un administrateur."
         }
         _ => "La connexion Keycloak a échoué. Réessayez.",
     }
@@ -389,7 +463,6 @@ pub fn serve(listener: &TcpListener, deadline: Instant, pending: &Pending) -> Op
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
-    use std::sync::Arc;
 
     fn expecting(login: &str) -> Arc<Pending> {
         let pending = Arc::new(Pending::default());
@@ -492,6 +565,55 @@ mod tests {
         assert!(body.contains("La connexion Keycloak a échoué."));
         assert!(!body.contains("<b>x"));
         assert!(cb.is_some());
+    }
+
+    #[test]
+    fn email_mismatch_has_its_own_message() {
+        let (resp, cb) =
+            handle_request(b"GET /sso?sso_login=L&sso_error=email_mismatch HTTP/1.1\r\n\r\n", Some("L"));
+        assert!(body_of(&resp).contains("ne correspond pas à celle de votre compte du chat"));
+        assert_eq!(cb.unwrap().error.as_deref(), Some("email_mismatch"));
+    }
+
+    #[test]
+    fn slot_commands_only_touch_their_own_listener() {
+        let slot = Slot::new();
+        let first = Arc::new(Pending::default());
+        slot.replace(5001, first.clone());
+        assert!(slot.expect(5001, "L1".into()));
+        assert_eq!(first.expected().as_deref(), Some("L1"));
+
+        // Une nouvelle connexion remplace (et arrête) la précédente.
+        let second = Arc::new(Pending::default());
+        slot.replace(5002, second.clone());
+        assert!(first.stopped());
+        // Les commandes en retard de la première ne touchent pas la seconde.
+        assert!(!slot.expect(5001, "L1-tard".into()));
+        assert!(!slot.cancel(5001));
+        assert!(!second.stopped());
+        assert_eq!(second.expected(), None);
+        // La fin du fil de la première n'oublie pas la seconde.
+        slot.release(&first);
+        assert!(slot.expect(5002, "L2".into()));
+        assert_eq!(second.expected().as_deref(), Some("L2"));
+
+        // Annulation de la sienne : arrêtée et oubliée.
+        assert!(slot.cancel(5002));
+        assert!(second.stopped());
+        assert!(!slot.expect(5002, "L2".into()));
+        assert!(!slot.cancel(5002));
+
+        // Fin normale : oubliée ; stop_current arrête ce qui reste.
+        let third = Arc::new(Pending::default());
+        slot.replace(5003, third.clone());
+        slot.release(&third);
+        assert!(!slot.cancel(5003));
+        assert!(!third.stopped());
+        let fourth = Arc::new(Pending::default());
+        slot.replace(5004, fourth.clone());
+        slot.stop_current();
+        assert!(fourth.stopped());
+        assert!(!slot.expect(5004, "L4".into()));
     }
 
     #[test]

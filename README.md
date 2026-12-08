@@ -339,10 +339,10 @@ l'administrateur Keycloak, valeurs de prod et déroulé de la bascule dans
 | POST    | `/auth/login`                      | connexion                                    |
 | GET     | `/auth/me`                         | utilisateur courant                          |
 | GET     | `/auth/sso/config`                 | `{ enabled, passwordLogin }` : ce qu'affiche l'écran de connexion (public) |
-| POST    | `/auth/sso/start`                  | `{ returnTo, client }` → `{ url, loginId, secret }` : démarre une connexion Keycloak (public) |
-| GET     | `/auth/sso/callback`               | retour du navigateur depuis Keycloak, renvoie vers `returnTo` avec `sso_login` + `sso_code` (ou `sso_error`) ; app de bureau et APK : page « Connecter l'application … ? » d'abord |
+| POST    | `/auth/sso/start`                  | `{ returnTo, client, link? }` → `{ url, loginId, secret }` : démarre une connexion Keycloak (public) ; `link: true` (« Relier mon compte Keycloak ») exige le jeton de la session, et la connexion ne peut mener qu'à ce compte (sinon `sso_error=email_mismatch` ou `conflict`) |
+| GET     | `/auth/sso/callback`               | retour du navigateur depuis Keycloak, renvoie vers `returnTo` avec `sso_login` + `sso_code` (ou `sso_error`) ; app de bureau et APK : page « Connecter l'application … ? » d'abord ; web : connexion déjà terminée ou expirée → `sso_error=expired` |
 | POST    | `/auth/sso/confirm`                | formulaire de cette page : « Connecter » → renvoi vers l'app avec le code, « Annuler » → `sso_error=cancelled` |
-| POST    | `/auth/sso/exchange`               | `{ loginId, code, secret }` → `{ token, user }` (public, usage unique) |
+| POST    | `/auth/sso/exchange`               | `{ loginId, code, secret }` → `{ token, user }` (public, usage unique) ; seule étape qui compte la connexion (`lastLoginAt`, `lastLoginMethod`) |
 | GET     | `/auth/sso/directory?refresh=1`    | chaque compte du chat face à l'annuaire Keycloak (admin) |
 | PUT     | `/auth/sso/settings`               | `{ passwordLogin }` : couper / rétablir la connexion par mot de passe (admin) |
 | POST    | `/auth/dnd`                        | `{ minutes }` (0 = désactive DnD)            |
@@ -585,8 +585,10 @@ Le code est **100 % JS/JSX** — TypeScript sert d'**analyseur**, jamais de comp
   `127.0.0.1`, port éphémère) et APK reçoivent un code de résultat à usage unique qu'ils
   échangent avec un secret gardé de leur côté : un code intercepté seul ne vaut rien.
   Comptes rapprochés par l'identifiant Keycloak, puis par e-mail vérifié ; les rôles
-  `KEYCLOAK_ADMIN_ROLES` donnent l'admin. Un admin peut couper la connexion par mot de
-  passe depuis l'onglet « Keycloak » de l'administration. Voir [docs/keycloak.md](docs/keycloak.md).
+  `KEYCLOAK_ADMIN_ROLES` donnent l'admin. « Relier mon compte Keycloak » ne mène qu'au
+  compte de la session (jamais de second compte quand les adresses diffèrent). Un admin
+  peut couper la connexion par mot de passe (et avec elle les invitations) depuis l'onglet
+  « Keycloak » de l'administration. Voir [docs/keycloak.md](docs/keycloak.md).
 - **CORS `*`** : OK en dev, à restreindre en prod.
 - **Pas de HTTPS direct** sur le backend : à reverse-proxier (Caddy/nginx) en prod.
 - **Conteneurs non-root** : serveur en user `node`, web sur base `nginx-unprivileged`

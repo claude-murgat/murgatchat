@@ -44,17 +44,27 @@ function csvCell(value: string) {
   return /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-// Les comptes « Absent de Keycloak », à créer par l'informatique. BOM UTF-8 :
-// sans lui, Excel lit les accents de travers.
+// Compte du chat actif (un compte désactivé dans le chat ne se connecte plus,
+// de toute façon : ni à créer chez Keycloak, ni à compter parmi ceux qui
+// perdront l'accès).
+const isActive = (u: SsoDirectoryUser) => u.status !== "disabled";
+
+// Ce qui empêchera un compte ACTIF de se connecter une fois le mot de passe
+// coupé : pas de compte Keycloak, adresse non vérifiée (connexion refusée),
+// compte Keycloak désactivé.
+const LOCKOUT: KeycloakStatus[] = ["missing", "unverified", "disabled"];
+
+// Les comptes actifs « Absent de Keycloak », à créer par l'informatique (les
+// comptes désactivés dans le chat n'y figurent pas : personne à recréer). BOM
+// UTF-8 : sans lui, Excel lit les accents de travers.
 function exportMissing(users: SsoDirectoryUser[]) {
-  const header = ["nom", "e-mail", "identifiant", "statut", "dernière connexion", "méthode"];
+  const header = ["nom", "e-mail", "identifiant", "dernière connexion", "méthode"];
   const rows = users
-    .filter((u) => u.keycloak === "missing")
+    .filter((u) => u.keycloak === "missing" && isActive(u))
     .map((u) => [
       u.displayName,
       u.email,
       u.username,
-      STATUS_LABEL[u.keycloak],
       lastLogin(u),
       u.lastLoginMethod ? METHOD_LABEL[u.lastLoginMethod] : "",
     ]);
@@ -143,7 +153,17 @@ export default function KeycloakPanel({ sso, onSsoChange }: KeycloakPanelProps) 
   const shown = (todoOnly ? todo : users)
     .slice()
     .sort((a, b) => STATUS_ORDER.indexOf(a.keycloak) - STATUS_ORDER.indexOf(b.keycloak));
-  const missing = counts.get("missing") ?? 0;
+  // Avant de couper le mot de passe : qui, parmi les comptes actifs, ne pourra
+  // plus se connecter, par raison.
+  const lockout = new Map<KeycloakStatus, number>();
+  for (const u of users) {
+    if (isActive(u) && LOCKOUT.includes(u.keycloak)) {
+      lockout.set(u.keycloak, (lockout.get(u.keycloak) ?? 0) + 1);
+    }
+  }
+  const missingActive = lockout.get("missing") ?? 0;
+  // Annuaire pas chargé ou indisponible : impossible de dire qui perdra l'accès.
+  const directoryUnknown = !dir || !dir.available;
 
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-5 min-w-0">
@@ -190,7 +210,7 @@ export default function KeycloakPanel({ sso, onSsoChange }: KeycloakPanelProps) 
           </button>
           <button
             onClick={() => exportMissing(users)}
-            disabled={!missing}
+            disabled={!missingActive}
             className="text-xs px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             Exporter les absents (CSV)
@@ -313,12 +333,24 @@ export default function KeycloakPanel({ sso, onSsoChange }: KeycloakPanelProps) 
                 TSE tant qu'un administrateur ne l'a pas mise à jour — et les anciens APK Android
                 n'ont pas ce bouton : elles ne pourront plus se connecter.
               </p>
-              {missing > 0 && (
+              {directoryUnknown ? (
                 <p className="font-medium text-red-700">
-                  {missing > 1
-                    ? `${missing} comptes « Absent de Keycloak » ne pourront plus se connecter.`
-                    : "1 compte « Absent de Keycloak » ne pourra plus se connecter."}
+                  L'annuaire Keycloak n'a pas pu être vérifié : impossible de savoir qui ne
+                  pourra plus se connecter.
                 </p>
+              ) : (
+                lockout.size > 0 && (
+                  <div className="font-medium text-red-700">
+                    <p>Ces comptes actifs ne pourront plus se connecter :</p>
+                    <ul className="list-disc pl-5 mt-1">
+                      {LOCKOUT.filter((st) => lockout.get(st)).map((st) => (
+                        <li key={st}>
+                          {STATUS_LABEL[st]} : {lockout.get(st)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
               )}
             </div>
             <div className="flex justify-end gap-2 mt-4">
