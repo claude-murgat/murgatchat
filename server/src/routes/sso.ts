@@ -77,6 +77,10 @@ const router = Router();
 // Une connexion lancée doit revenir de Keycloak dans les 10 min ; son code de
 // résultat doit être échangé dans les 2 min. Les lignes expirées depuis plus
 // d'une heure sont purgées au fil des POST /start.
+// App de bureau : son résultat peut donc arriver ≈ 14 min après /start (10 min,
+// 2 min sur la page de confirmation, 2 min pour un nouvel envoi du même code) ;
+// elle l'attend 15 min (SSO_TIMEOUT_MS dans web/src/sso.ts, LISTEN_FOR dans
+// web/src-tauri/src/sso_loopback.rs). À garder au-dessus de ces durées.
 const LOGIN_TTL_MS = 10 * 60_000;
 const RESULT_TTL_MS = 2 * 60_000;
 const PURGE_AFTER_MS = 60 * 60_000;

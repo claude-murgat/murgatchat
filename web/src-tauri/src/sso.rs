@@ -3,7 +3,7 @@
 //
 //   sso_loopback_start() -> port : écoute sur 127.0.0.1:<port éphémère> (une
 //     écoute précédente encore en attente est arrêtée), puis, dans un fil, attend
-//     le retour du navigateur 10 minutes au plus. Reçu : la fenêtre revient au
+//     le retour du navigateur 15 minutes au plus. Reçu : la fenêtre revient au
 //     premier plan et l'évènement `sso:callback` porte { login, code, error }.
 //   sso_loopback_expect(port, login) : le `loginId` rendu par POST
 //     /auth/sso/start, donné AVANT d'ouvrir le navigateur ; seul un retour avec

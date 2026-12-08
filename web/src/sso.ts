@@ -25,8 +25,13 @@ import { clearUrlQuery } from "./urlQuery.ts";
 import type { User } from "./types.ts";
 
 export const SSO_PENDING_PREFIX = "chat_sso_pending:";
-// Durée de vie d'une connexion lancée côté serveur (SsoLogin, 10 min).
-const SSO_TIMEOUT_MS = 10 * 60_000;
+// Attente du retour dans l'app de bureau. Le serveur peut le renvoyer jusqu'à
+// ≈ 14 min après POST /auth/sso/start (server/src/routes/sso.ts) : 10 min pour
+// revenir de Keycloak, 2 min pour « Connecter » sur la page de confirmation,
+// puis 2 min pendant lesquelles un nouvel envoi du formulaire renvoie le même
+// code. 15 min, avec un peu de marge ; même durée que l'écoute locale
+// (LISTEN_FOR, web/src-tauri/src/sso_loopback.rs).
+const SSO_TIMEOUT_MS = 15 * 60_000;
 // Une connexion web en attente est oubliée au bout d'une heure : le serveur ne
 // l'accepte plus depuis longtemps (10 min, puis 2 min pour l'échange) ; au-delà
 // de ces 10 min mais avant l'heure, son retour affiche encore « expirée ».
@@ -297,7 +302,7 @@ async function startDesktopSso(
     checkAborted();
     if (!(await openExternal(res.url))) throw new SsoError("server_error");
     // Annulée pendant l'ouverture du navigateur : trop tard pour l'empêcher de
-    // s'ouvrir, mais la connexion s'arrête ici (pas d'attente de 10 min).
+    // s'ouvrir, mais la connexion s'arrête ici (pas d'attente de 15 min).
     checkAborted();
     onWaiting();
 
@@ -308,7 +313,7 @@ async function startDesktopSso(
       new Promise<never>((_, reject) => {
         onAbort = () => reject(new SsoError("aborted"));
         // L'évènement « abort » ne part qu'une fois : déjà annulée, on le
-        // manquerait et l'attente irait jusqu'au bout des 10 min.
+        // manquerait et l'attente irait jusqu'au bout des 15 min.
         if (signal.aborted) return onAbort();
         timer = setTimeout(() => reject(new SsoError("expired")), SSO_TIMEOUT_MS);
         signal.addEventListener("abort", onAbort, { once: true });

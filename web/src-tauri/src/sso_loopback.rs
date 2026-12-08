@@ -3,7 +3,7 @@
 // `GET /sso?sso_login=…&sso_code=…` (ou `sso_error=…`), celle du navigateur du
 // système renvoyé par le serveur du chat après Keycloak. Il répond par une
 // petite page en français, rend le résultat et s'arrête. Toute autre adresse
-// (favicon…) reçoit un 404 et l'attente continue, 10 minutes au plus.
+// (favicon…) reçoit un 404 et l'attente continue, 15 minutes au plus.
 //
 // Pur std, sans Tauri : la colle (commandes, évènement, fenêtre) est dans
 // sso.rs. Testable seul :
@@ -25,8 +25,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Durée d'attente maximale (celle d'une connexion lancée côté serveur).
-pub const LISTEN_FOR: Duration = Duration::from_secs(10 * 60);
+/// Durée d'attente maximale. Le serveur peut renvoyer le résultat jusqu'à
+/// ≈ 14 min après POST /auth/sso/start : 10 min pour revenir de Keycloak, 2 min
+/// pour « Connecter » sur la page de confirmation, puis 2 min pendant lesquelles
+/// un nouvel envoi du formulaire renvoie le même code. 15 min, avec un peu de
+/// marge ; même durée que SSO_TIMEOUT_MS côté front (web/src/sso.ts).
+pub const LISTEN_FOR: Duration = Duration::from_secs(15 * 60);
 /// Taille maximale d'une requête (ligne de requête + en-têtes).
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024;
 /// Temps total laissé à une connexion pour envoyer sa requête (toutes lectures

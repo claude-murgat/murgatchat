@@ -680,7 +680,7 @@ test("app de bureau : ✕ sur le bandeau pendant l'ouverture du navigateur arrê
   await page.getByRole("button", { name: "Me le rappeler plus tard" }).click();
   await page.evaluate(() => window.__releaseOpenUrl());
 
-  // La connexion s'arrête sur-le-champ (et non au bout des 10 min d'attente) :
+  // La connexion s'arrête sur-le-champ (et non au bout des 15 min d'attente) :
   // écoute locale fermée, bandeau toujours masqué, sans message d'erreur.
   await expect.poll(() => callsTo(page, "sso_loopback_cancel")).toEqual([{ port: 54321 }]);
   await expect(page.getByText("Le chat passe à la connexion Keycloak.")).toHaveCount(0);
