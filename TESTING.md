@@ -284,6 +284,39 @@ npx expo export --platform android   # ou --platform web ; échoue si le bundle 
 Smoke APK complet (build x86_64 hors chemin à espace, install émulateur `alarm_dev`,
 launch + login) : voir la recette dans [PROGRESS.md](PROGRESS.md) et le README.
 
+**Connexion Keycloak (Android).** Le retour du navigateur vers l'appli
+(`com.charlesmurgat.chat://sso?sso_login=…&sso_code=…`) n'a pas de test automatisé :
+il faut un vrai Android. Le côté serveur (adresse de retour Android comprise) est couvert
+par `server/test/http/sso.test.js`. Sur l'export web, on vérifie l'écran de connexion
+(bouton Keycloak seul quand le mot de passe est coupé, bouton + formulaire sinon), le
+lancement (`POST /auth/sso/start` avec `client: "android"`, sans jeton ni `link` depuis
+l'écran de connexion) et le bandeau « Relier mon compte Keycloak » (`link: true` avec le
+jeton de la session). Sur un téléphone, avec un serveur où Keycloak est configuré :
+1. « Se connecter avec Keycloak » ouvre le navigateur ; après la connexion Keycloak,
+   l'appli revient au premier plan, connectée (pas de seconde instance de l'appli) ;
+2. idem après avoir forcé l'arrêt de l'appli pendant le passage dans le navigateur
+   (démarrage à froid : la connexion en attente est relue d'AsyncStorage) ;
+3. retour arrière depuis le navigateur sans se connecter : l'appli reste sur « Connexion
+   en cours dans votre navigateur… » ; « Annuler » l'efface et le bouton relance ;
+4. connexion par mot de passe coupée dans le panneau d'administration → seul le bouton
+   Keycloak reste ;
+5. appli ouverte sur l'écran de connexion en mode avion : formulaire seul ; réseau
+   rétabli → le bouton Keycloak revient seul en moins d'une minute (relecture de
+   `/auth/sso/config`, immédiate au retour au premier plan, sur « Tester » ou
+   « Réessayer »).
+6. « Relier mon compte Keycloak » (bandeau) avec un compte Keycloak d'une autre adresse
+   e-mail : de retour dans l'appli, le bandeau affiche « L'adresse de votre compte
+   Keycloak ne correspond pas à celle de votre compte du chat : il n'a pas été relié… »,
+   on reste connecté au même compte (pas de déconnexion, aucun compte créé) ; avec la
+   bonne adresse : même compte, historique gardé, le bandeau disparaît.
+7. « Relier mon compte Keycloak » puis ✕ aussitôt (réseau lent) : le bandeau disparaît
+   et le navigateur ne s'ouvre pas ; s'il s'était déjà ouvert, finir la connexion
+   Keycloak ramène à l'appli sans rien changer.
+8. « Se connecter avec Keycloak », retour arrière, puis connexion par mot de passe ;
+   finir ensuite la connexion Keycloak restée ouverte dans le navigateur : l'appli
+   revient sans message ni changement de compte, et le serveur ne reçoit aucun
+   `POST /auth/sso/exchange` (idem après une déconnexion pendant une liaison).
+
 ---
 
 ## 4. Charge (k6)

@@ -9,10 +9,13 @@ import {
   StyleSheet,
 } from "react-native";
 import { api } from "../api";
+import { fetchSsoConfig } from "../sso";
 import { colors } from "../theme";
 
 // Mirrors web/src/components/ProfileModal.jsx: update displayName and/or password.
 // Password change requires the current password (defence-in-depth).
+// Pas de changement de mot de passe pour un compte sans mot de passe (créé par
+// Keycloak), ni quand un administrateur a coupé la connexion par mot de passe.
 export default function ProfileModal({ visible, user, onClose, onUpdated }) {
   const [displayName, setDisplayName] = useState(user?.displayName || "");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -22,6 +25,18 @@ export default function ProfileModal({ visible, user, onClose, onUpdated }) {
   const [busyPwd, setBusyPwd] = useState(false);
   const [error, setError] = useState(null);
   const [info, setInfo] = useState(null);
+  const [passwordLogin, setPasswordLogin] = useState(true);
+  const canChangePassword = user?.hasPassword !== false && passwordLogin;
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    let alive = true;
+    // null : serveur injoignable, on garde ce qu'on savait.
+    fetchSsoConfig().then((cfg) => alive && cfg && setPasswordLogin(cfg.passwordLogin));
+    return () => {
+      alive = false;
+    };
+  }, [visible]);
 
   // Re-sync the form to the current user every time the modal opens.
   useEffect(() => {
@@ -118,39 +133,43 @@ export default function ProfileModal({ visible, user, onClose, onUpdated }) {
               </Pressable>
             </View>
 
-            <View style={styles.divider} />
+            {canChangePassword && (
+              <>
+                <View style={styles.divider} />
 
-            <Text style={styles.section}>Changer de mot de passe</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Mot de passe actuel"
-              secureTextEntry
-              value={currentPassword}
-              onChangeText={setCurrentPassword}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="Nouveau mot de passe"
-              secureTextEntry
-              value={newPassword}
-              onChangeText={setNewPassword}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="Confirmation"
-              secureTextEntry
-              value={newPassword2}
-              onChangeText={setNewPassword2}
-            />
-            <Pressable
-              style={[styles.fullBtn, busyPwd && styles.btnDisabled]}
-              disabled={busyPwd}
-              onPress={savePassword}
-            >
-              <Text style={styles.fullBtnText}>
-                {busyPwd ? "…" : "Mettre à jour le mot de passe"}
-              </Text>
-            </Pressable>
+                <Text style={styles.section}>Changer de mot de passe</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Mot de passe actuel"
+                  secureTextEntry
+                  value={currentPassword}
+                  onChangeText={setCurrentPassword}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Nouveau mot de passe"
+                  secureTextEntry
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Confirmation"
+                  secureTextEntry
+                  value={newPassword2}
+                  onChangeText={setNewPassword2}
+                />
+                <Pressable
+                  style={[styles.fullBtn, busyPwd && styles.btnDisabled]}
+                  disabled={busyPwd}
+                  onPress={savePassword}
+                >
+                  <Text style={styles.fullBtnText}>
+                    {busyPwd ? "…" : "Mettre à jour le mot de passe"}
+                  </Text>
+                </Pressable>
+              </>
+            )}
 
             {error && <Text style={styles.error}>{error}</Text>}
             {info && <Text style={styles.info}>{info}</Text>}
