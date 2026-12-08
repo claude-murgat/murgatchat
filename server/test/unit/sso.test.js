@@ -1,9 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
+  envFlag,
   hashMatches,
   normalizeReturnTo,
   parseAdminRoles,
   sha256Hex,
+  ssoConfig,
   withQuery,
 } from "../../src/sso.ts";
 import { baseUsername } from "../../src/routes/sso.ts";
@@ -24,6 +26,46 @@ describe("parseAdminRoles", () => {
         { client: "urn:x", role: "admin" },
       ],
     });
+  });
+});
+
+describe("ssoConfig", () => {
+  const NAMES = [
+    "KEYCLOAK_URL",
+    "KEYCLOAK_INTERNAL_URL",
+    "KEYCLOAK_REALM",
+    "KEYCLOAK_CLIENT_ID",
+    "KEYCLOAK_CLIENT_SECRET",
+    "KEYCLOAK_REDIRECT_URI",
+    "KEYCLOAK_ADMIN_ROLES",
+    "PASSWORD_LOGIN_FORCE",
+  ];
+  afterEach(() => {
+    for (const k of NAMES) delete process.env[k];
+  });
+
+  it("treats a value starting with # as empty (comment after an empty value in .env)", () => {
+    // `KEYCLOAK_INTERNAL_URL=   # commentaire` dans un .env : docker compose
+    // donne « # commentaire » pour valeur.
+    Object.assign(process.env, {
+      KEYCLOAK_URL: "https://auth.example.test",
+      KEYCLOAK_INTERNAL_URL: "# Keycloak vu par le serveur s'il diffère de KEYCLOAK_URL",
+      KEYCLOAK_REALM: "charlesmurgat",
+      KEYCLOAK_CLIENT_ID: "murgatchat",
+      KEYCLOAK_CLIENT_SECRET: "s",
+      KEYCLOAK_REDIRECT_URI: "https://api.example.test/auth/sso/callback",
+      KEYCLOAK_ADMIN_ROLES: "# vide = « admin-apps murgatchat:admin »",
+      PASSWORD_LOGIN_FORCE: "# 1 = mot de passe toujours permis",
+    });
+    const cfg = ssoConfig();
+    expect(cfg.tokenUrl).toBe(
+      "https://auth.example.test/realms/charlesmurgat/protocol/openid-connect/token"
+    );
+    expect(cfg.adminUsersUrl).toBe("https://auth.example.test/admin/realms/charlesmurgat/users");
+    expect(cfg.adminRoles).toEqual(parseAdminRoles("", "murgatchat"));
+    expect(envFlag("PASSWORD_LOGIN_FORCE")).toBe(false);
+    process.env.KEYCLOAK_URL = "# à remplir";
+    expect(ssoConfig()).toBeNull();
   });
 });
 

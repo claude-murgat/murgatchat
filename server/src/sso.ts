@@ -51,7 +51,14 @@ const SIGNING_ALGS = [
 ];
 
 const trimSlash = (s: string) => s.replace(/\/+$/, "");
-const env = (name: string) => (process.env[name] || "").trim();
+// Une valeur qui commence par « # » est un commentaire mal placé : dans un .env,
+// `VAR=   # commentaire` donne à VAR la valeur « # commentaire » (docker compose
+// ne retire un commentaire en fin de ligne qu'après une valeur). Aucune de ces
+// variables ne commence par « # » : elle compte pour vide.
+const env = (name: string) => {
+  const value = (process.env[name] || "").trim();
+  return value.startsWith("#") ? "" : value;
+};
 
 /** Variable booléenne : "1", "true", "yes", "on" (casse indifférente). */
 export function envFlag(name: string): boolean {
@@ -352,7 +359,7 @@ async function serviceAccountToken(cfg: KeycloakConfig, force: boolean): Promise
   if (!res.ok || !token) {
     throw new DirectoryError(
       `Keycloak refuse le compte de service du client « ${cfg.clientId} » (HTTP ${res.status}). ` +
-        "Vérifie que « Service accounts » est activé sur le client et son secret."
+        "Vérifiez que « Service accounts » est activé sur le client et son secret."
     );
   }
   const ttl = typeof res.body.expires_in === "number" ? res.body.expires_in : 60;

@@ -159,7 +159,9 @@ export const SsoErrorSchema = z.enum([
   "conflict", // compte Keycloak déjà relié à un autre compte du chat
   "disabled", // compte du chat désactivé
   "email_missing", // pas d'adresse e-mail dans Keycloak (création impossible)
+  "email_mismatch", // « Relier » : le compte Keycloak ne mène pas à ce compte du chat
   "email_unverified", // adresse non vérifiée dans Keycloak
+  "expired", // web : connexion déjà terminée ou expirée (retour arrière vers Keycloak)
   "server_error", // tout le reste
 ]);
 
@@ -168,10 +170,14 @@ export const SsoErrorSchema = z.enum([
 const SsoConfigBase = z.object({ enabled: z.boolean(), passwordLogin: z.boolean() });
 export const SsoConfigSchema = SsoConfigBase.passthrough();
 
-// POST /auth/sso/start (public).
+// POST /auth/sso/start (public). `link: true` : lancée par « Relier mon compte
+// Keycloak » depuis une session ouverte, dont le jeton (Authorization) est alors
+// exigé ; la connexion ne peut mener qu'à CE compte du chat (sinon
+// sso_error=email_mismatch ou conflict), jamais en créer ni basculer vers un autre.
 export const SsoStartRequestSchema = z.object({
   returnTo: z.string().min(1).max(2048),
   client: SsoClientSchema,
+  link: z.boolean().optional(),
 });
 const SsoStartResponseBase = z.object({
   // Page de connexion Keycloak où envoyer le navigateur.

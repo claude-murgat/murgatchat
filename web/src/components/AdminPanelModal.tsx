@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "../api.ts";
-import type { User } from "../types.ts";
+import type { SsoConfig, User } from "../types.ts";
 import Avatar from "./Avatar.tsx";
 import BugReportsPanel from "./BugReportsPanel.tsx";
+import KeycloakPanel from "./KeycloakPanel.tsx";
 import StoragePanel from "./StoragePanel.tsx";
 import { useOverlayDismiss } from "../hooks/useOverlayDismiss.ts";
 
@@ -20,7 +21,7 @@ interface AdminAction {
 }
 
 /** Onglets du panneau. */
-type TabKey = "users" | "reports" | "storage";
+type TabKey = "users" | "reports" | "storage" | "keycloak";
 
 /** Action en attente de confirmation. */
 interface ConfirmAction {
@@ -69,13 +70,19 @@ function actionsFor(me: User, target: User): AdminAction[] {
   return out;
 }
 
-function confirmMessage({ target, action }: ConfirmAction) {
+// `ssoEnabled` : connexion Keycloak active, où tout compte du royaume entre
+// (compte créé à sa première connexion) : supprimer un compte rouvre l'accès,
+// le désactiver le garde fermé.
+function confirmMessage({ target, action }: ConfirmAction, ssoEnabled: boolean) {
   const name = target.displayName;
   if (action === "disable") {
     return `Désactiver ${name} ? Ses sessions ouvertes sont fermées sur-le-champ et le compte ne pourra plus se connecter ni accéder aux conversations. Son historique de messages est conservé ; le compte pourra ensuite être supprimé définitivement.`;
   }
   if (action === "delete") {
-    return `Supprimer définitivement ${name} ? Le compte est effacé de la base avec tous ses contenus (messages, fichiers, réactions) ; ses messages directs et ses conversations avec les experts Claude disparaissent aussi pour leurs autres participants. Les réponses des autres membres à ses messages sont conservées. Action irréversible.`;
+    const reopens = ssoEnabled
+      ? " Attention, connexion Keycloak : si la personne a encore un compte Keycloak, elle reviendra avec un nouveau compte du chat à sa prochaine connexion. Pour lui fermer l'accès, laissez plutôt le compte désactivé (ou faites retirer son compte Keycloak)."
+      : "";
+    return `Supprimer définitivement ${name} ? Le compte est effacé de la base avec tous ses contenus (messages, fichiers, réactions) ; ses messages directs et ses conversations avec les experts Claude disparaissent aussi pour leurs autres participants. Les réponses des autres membres à ses messages sont conservées. Action irréversible.${reopens}`;
   }
   return `Transférer la propriété à ${name} ? Vous deviendrez simple administrateur ; seul le nouveau propriétaire pourra vous rendre la propriété.`;
 }
@@ -90,11 +97,20 @@ function roleBadge(u: User) {
 
 interface AdminPanelModalProps {
   currentUser: User;
+  /** Connexion Keycloak du serveur : l'onglet « Keycloak » n'existe que si elle est active. */
+  sso?: SsoConfig | null;
+  onSsoChange?: (config: SsoConfig) => void;
   onClose: () => void;
   onUserUpdated?: (user: User) => void;
 }
 
-export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }: AdminPanelModalProps) {
+export default function AdminPanelModal({
+  currentUser,
+  sso,
+  onSsoChange,
+  onClose,
+  onUserUpdated,
+}: AdminPanelModalProps) {
   const overlayDismiss = useOverlayDismiss(onClose);
   const [tab, setTab] = useState<TabKey>("users");
   const [users, setUsers] = useState<User[]>([]);
@@ -209,7 +225,7 @@ export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }:
     }
   }
 
-  const confirmText = confirmAction ? confirmMessage(confirmAction) : "";
+  const confirmText = confirmAction ? confirmMessage(confirmAction, !!sso?.enabled) : "";
 
   return (
     <div className="fixed inset-0 bg-black/50 grid place-items-stretch sm:place-items-center z-50 p-0 sm:p-4" {...overlayDismiss}>
@@ -233,10 +249,18 @@ export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }:
           <TabButton active={tab === "storage"} onClick={() => setTab("storage")}>
             Stockage
           </TabButton>
+          {sso?.enabled && (
+            <TabButton active={tab === "keycloak"} onClick={() => setTab("keycloak")}>
+              Keycloak
+            </TabButton>
+          )}
         </nav>
 
         {tab === "reports" && <BugReportsPanel />}
         {tab === "storage" && <StoragePanel />}
+        {tab === "keycloak" && sso?.enabled && (
+          <KeycloakPanel sso={sso} onSsoChange={(c) => onSsoChange?.(c)} />
+        )}
 
         {tab === "users" && (
           <div className="p-3 border-b border-slate-200">
@@ -268,6 +292,14 @@ export default function AdminPanelModal({ currentUser, onClose, onUserUpdated }:
                         {u.displayName}
                       </span>
                       {roleBadge(u)}
+                      {u.ssoLinked && (
+                        <span
+                          title="Compte relié à Keycloak"
+                          className="text-[11px] font-semibold text-violet-700 bg-violet-100 rounded-sm px-1.5 py-0.5"
+                        >
+                          Keycloak
+                        </span>
+                      )}
                       {disabled && (
                         <span className="text-[11px] font-semibold text-slate-600 bg-slate-200 rounded-sm px-1.5 py-0.5">
                           Désactivé

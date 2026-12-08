@@ -5,8 +5,9 @@
 --     de mot de passe local ;
 --   - User.keycloakSub : identifiant du compte Keycloak relié (unique) ;
 --   - User.lastLoginAt / lastLoginMethod : suivi de la bascule (panneau d'admin) ;
---   - SsoLogin : connexions Keycloak en cours (state OIDC, PKCE, code à usage
---     unique remis au client qui a lancé la connexion) ;
+--   - SsoLogin : connexions Keycloak en cours (state OIDC, PKCE, confirmation
+--     des apps de bureau et Android, code à usage unique remis au client qui a
+--     lancé la connexion) ;
 --   - AppSetting : réglages modifiables depuis le panneau d'admin
 --     ("passwordLogin" : connexion par mot de passe permise, absent = oui).
 
@@ -25,6 +26,7 @@ CREATE TABLE "SsoLogin" (
     "client" TEXT NOT NULL,
     "secretHash" TEXT NOT NULL,
     "codeHash" TEXT,
+    "confirmHash" TEXT,
     "userId" TEXT,
     "error" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

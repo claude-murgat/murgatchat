@@ -26,6 +26,8 @@ const palette = [
 // Création d'un compte, commune à l'inscription (/auth/register) et à la
 // première connexion Keycloak (routes/sso.ts). `db` peut être une transaction.
 // `bootstrap` = premier compte de la base : admin ET propriétaire.
+// `lastLoginMethod` null : pas encore de connexion (Keycloak la note à
+// l'échange du code, quand une session est vraiment ouverte).
 export function createAccount(
   db: Prisma.TransactionClient,
   data: {
@@ -35,7 +37,7 @@ export function createAccount(
     passwordHash: string | null;
     keycloakSub?: string;
     isAdmin?: boolean;
-    lastLoginMethod: "password" | "keycloak";
+    lastLoginMethod: "password" | "keycloak" | null;
   },
   bootstrap: boolean
 ) {
@@ -48,7 +50,7 @@ export function createAccount(
       // sauf rôle d'admin donné par Keycloak.
       isAdmin: bootstrap || !!isAdmin,
       isOwner: bootstrap,
-      lastLoginAt: new Date(),
+      lastLoginAt: rest.lastLoginMethod ? new Date() : null,
     },
   });
 }
@@ -517,7 +519,10 @@ const inviteSchema = z.object({ email: z.string().email() });
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Admin-only: create an invitation for an email and send it (link + code).
-router.post("/invitations", requireAuth, requireAdmin, async (req, res) => {
+// Connexion par mot de passe coupée (Keycloak seul) : refusé, l'invitation ne
+// mènerait qu'à une inscription par mot de passe elle-même refusée ; les
+// comptes viennent alors de Keycloak (première connexion).
+router.post("/invitations", requireAuth, requireAdmin, requirePasswordLogin, async (req, res) => {
   const parsed = inviteSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const email = parsed.data.email.toLowerCase();
