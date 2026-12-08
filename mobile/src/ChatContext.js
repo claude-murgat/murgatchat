@@ -11,6 +11,7 @@ import { getSocket, closeSocket } from "./socket";
 import { clearMessageCache } from "./messageCache";
 import { registerForPush } from "./push";
 import { setLogContext, logEvent } from "./logbuffer";
+import { cancelSso } from "./sso";
 
 const ChatContext = createContext(null);
 
@@ -317,9 +318,16 @@ export function ChatProvider({ children }) {
       activeChannelIdRef.current = null;
   }, []);
 
-  const login = useCallback((u) => setUser(u), []);
+  // Session ouverte (mot de passe, inscription, réinitialisation, Keycloak) ou
+  // fermée : une connexion Keycloak encore en attente est abandonnée, son retour
+  // sera ignoré. Elle ne survit pas à l'écran ou à la session qui l'a lancée.
+  const login = useCallback((u) => {
+    cancelSso();
+    setUser(u);
+  }, []);
 
   const logout = useCallback(async () => {
+    await cancelSso();
     await setToken(null);
     closeSocket();
     clearMessageCache();
@@ -332,6 +340,27 @@ export function ChatProvider({ children }) {
     setOnlineUserIds(new Set());
     setTypingByChannel({});
   }, []);
+
+  // Nouvelle session obtenue sans repasser par l'écran de connexion (bandeau
+  // « Relier mon compte Keycloak ») : toujours le MÊME compte, seule la liaison
+  // temps réel repart, avec le nouveau jeton. Jamais de bascule vers un autre
+  // compte du chat : le serveur la refuse déjà (email_mismatch, conflict) et
+  // completeSso (src/sso.js) le revérifie ; garde-fou ici, la session d'un autre
+  // compte est abandonnée et l'actuelle reste. Renvoie false dans ce cas.
+  // (L'écran de connexion, sans session à garder, n'en passe pas par ici.)
+  const replaceSession = useCallback(
+    async (token, u) => {
+      if (!token || !u?.id || !user?.id || u.id !== user.id) {
+        logEvent("warn", "sso: session d'un autre compte refusée, session actuelle gardée");
+        return false;
+      }
+      closeSocket();
+      await setToken(token);
+      setUser(u);
+      return true;
+    },
+    [user]
+  );
 
   const value = {
     user,
@@ -355,6 +384,7 @@ export function ChatProvider({ children }) {
     dropChannel,
     login,
     logout,
+    replaceSession,
   };
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
