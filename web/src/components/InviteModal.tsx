@@ -14,11 +14,36 @@ interface Invitation {
   link: string;
 }
 
-/** Retour de POST /auth/invitations, réduit à ce qu'affiche l'écran. */
+/**
+ * Retour de POST /auth/invitations, réduit à ce qu'affiche l'écran, plus
+ * l'adresse invitée. `link` est null sans APP_URL côté serveur (code seul).
+ */
 interface InviteResult {
-  link: string;
-  emailSent: boolean;
+  email: string;
+  link: string | null;
   token: string;
+}
+
+type Copied = "link" | "code" | null;
+
+// Copie dans le presse-papiers, avec repli <textarea> + execCommand quand l'API
+// Clipboard est absente (contexte non sécurisé) — même tactique que la copie
+// d'un message (ChannelView) et des logs du rapport de bug.
+async function copyText(text: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(ta);
+  if (!ok) throw new Error("copy_failed");
 }
 
 interface InviteModalProps {
@@ -36,7 +61,9 @@ export default function InviteModal({ passwordLogin = true, onClose }: InviteMod
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<InviteResult | null>(null); // { link, emailSent, token }
+  const [result, setResult] = useState<InviteResult | null>(null);
+  const [copied, setCopied] = useState<Copied>(null);
+  const [copyError, setCopyError] = useState(false);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
 
   async function refresh() {
@@ -56,9 +83,12 @@ export default function InviteModal({ passwordLogin = true, onClose }: InviteMod
     setBusy(true);
     setError(null);
     setResult(null);
+    setCopied(null);
+    setCopyError(false);
     try {
-      const res = await api.createInvitation(email.trim());
-      setResult({ link: res.link, emailSent: res.emailSent, token: res.token });
+      const invited = email.trim();
+      const res = await api.createInvitation(invited);
+      setResult({ email: res.invitation?.email || invited, link: res.link || null, token: res.token });
       setEmail("");
       refresh();
     } catch (err) {
@@ -74,6 +104,20 @@ export default function InviteModal({ passwordLogin = true, onClose }: InviteMod
     }
   }
 
+  async function copy(what: Exclude<Copied, null>, text: string) {
+    setCopyError(false);
+    try {
+      await copyText(text);
+      setCopied(what);
+      setTimeout(() => setCopied((c) => (c === what ? null : c)), 2000);
+    } catch {
+      // Copie refusée (permission, contexte) : le texte reste sélectionnable.
+      setCopyError(true);
+    }
+  }
+
+  const resultLink = result?.link;
+
   return (
     <div className="fixed inset-0 bg-black/50 grid place-items-stretch sm:place-items-center z-50 p-0 sm:p-4" {...overlayDismiss}>
       <div
@@ -84,7 +128,7 @@ export default function InviteModal({ passwordLogin = true, onClose }: InviteMod
           <h2 className="text-xl font-bold">Inviter un utilisateur</h2>
           <p className="text-sm text-slate-500 mt-1">
             {passwordLogin
-              ? "Un e-mail d'invitation est envoyé ; vous pouvez aussi partager le lien/code."
+              ? "Rien n'est envoyé par e-mail : vous remettez vous-même le lien ou le code à la personne."
               : "Les comptes viennent désormais de Keycloak."}
           </p>
         </div>
@@ -118,16 +162,53 @@ export default function InviteModal({ passwordLogin = true, onClose }: InviteMod
             </div>
             {error && <div className="text-sm text-red-600">{error}</div>}
             {result && (
-              <div className="text-sm bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1">
-                <div className={result.emailSent ? "text-green-600" : "text-amber-600"}>
-                  {result.emailSent
-                    ? "E-mail envoyé ✓"
-                    : "E-mail non envoyé (SMTP non configuré) — partagez le lien :"}
+              <div className="text-sm bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2">
+                <div className="font-medium text-green-700">
+                  Invitation créée pour {result.email} — valable 7 jours.
                 </div>
-                {result.link && <div className="break-all text-aubergine-700">{result.link}</div>}
-                <div className="text-slate-500">
-                  Code : <span className="font-mono">{result.token}</span>
+                {/* Jamais d'e-mail : toutes les adresses de l'entreprise arrivent
+                    dans une boîte commune, lisible par tout le personnel. */}
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
+                  Le chat n'envoie pas d'e-mail : donnez vous-même ce lien à la personne (en
+                  main propre, par SMS…). Ne le transférez pas par e-mail : la boîte mail est
+                  commune à tout le personnel.
                 </div>
+                {resultLink ? (
+                  <div className="flex items-start gap-2">
+                    <div className="flex-1 min-w-0 break-all text-aubergine-700 select-all">
+                      {resultLink}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copy("link", resultLink)}
+                      className="shrink-0 px-2 py-1 rounded-md border border-slate-300 bg-white text-xs hover:bg-slate-100"
+                    >
+                      {copied === "link" ? "Copié ✓" : "Copier le lien"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-slate-500">
+                    Pas de lien (adresse du web app non configurée sur le serveur) : donnez le
+                    code, à saisir dans « J'ai une invitation — s'inscrire ».
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 min-w-0 text-slate-500">
+                    Code : <span className="font-mono break-all select-all">{result.token}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copy("code", result.token)}
+                    className="shrink-0 px-2 py-1 rounded-md border border-slate-300 bg-white text-xs hover:bg-slate-100"
+                  >
+                    {copied === "code" ? "Copié ✓" : "Copier le code"}
+                  </button>
+                </div>
+                {copyError && (
+                  <div className="text-xs text-red-600">
+                    Copie impossible — sélectionnez le texte et copiez-le à la main.
+                  </div>
+                )}
               </div>
             )}
           </form>

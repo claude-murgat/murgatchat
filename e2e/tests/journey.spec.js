@@ -58,14 +58,27 @@ async function bootstrapAdmin(page) {
 }
 
 // Admin invites an email via the modal; returns the invitation code shown.
+// Never e-mailed (shared company mailbox): the modal says so and shows the link
+// and the code, each with a copy button, for the admin to hand over in person.
 async function inviteViaModal(page, adminTag, email) {
   await page.getByRole("button", { name: new RegExp(`Admin ${adminTag}`) }).click();
   await page.getByRole("button", { name: "Inviter un utilisateur" }).click();
   await expect(page.getByText("Inviter un utilisateur")).toBeVisible();
+  await expect(page.getByText("Rien n'est envoyé par e-mail")).toBeVisible();
   await page.getByPlaceholder("email@exemple.fr").fill(email);
   await page.getByRole("button", { name: "Inviter" }).click();
+  await expect(page.getByText(`Invitation créée pour ${email} — valable 7 jours.`)).toBeVisible();
+  await expect(page.getByText("Le chat n'envoie pas d'e-mail")).toBeVisible();
+  await expect(page.getByText(/E-mail envoyé|SMTP/)).toHaveCount(0);
   const code = (await page.locator("span.font-mono").first().innerText()).trim();
   expect(code.length).toBeGreaterThan(10);
+  await expect(page.getByText(`/?invite=${code}`)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copier le lien" })).toBeVisible();
+  // Copie du code : le presse-papiers reçoit le code tel quel.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copier le code" }).click();
+  await expect(page.getByRole("button", { name: "Copié ✓" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
   await page.getByRole("button", { name: "Fermer" }).click();
   return code;
 }

@@ -25,7 +25,7 @@ import { colors } from "../theme";
 
 export default function LoginScreen() {
   const { login, bootstrapError, retryConnection } = useChat();
-  const [mode, setMode] = useState("login"); // login | register | forgot | reset
+  const [mode, setMode] = useState("login"); // login | register
   const [retrying, setRetrying] = useState(false);
   const [emailOrUsername, setEmailOrUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -45,13 +45,6 @@ export default function LoginScreen() {
   const [inviteCode, setInviteCode] = useState("");
   const [invite, setInvite] = useState(null);
   const [inviteChecking, setInviteChecking] = useState(false);
-
-  // Forgot/reset
-  const [forgotId, setForgotId] = useState("");
-  const [resetCode, setResetCode] = useState("");
-  const [resetInfo, setResetInfo] = useState(null);
-  const [resetChecking, setResetChecking] = useState(false);
-  const [info, setInfo] = useState(null);
 
   // Connexion Keycloak (src/sso.js) : proposée si le serveur courant l'annonce
   // (GET /auth/sso/config). `passwordLogin` faux : un administrateur a coupé le
@@ -73,7 +66,7 @@ export default function LoginScreen() {
   useEffect(() => () => ssoStarting.current?.abort(), []);
   const passwordAllowed = !sso.enabled || sso.passwordLogin;
 
-  // Mot de passe coupé : plus d'inscription ni de réinitialisation à proposer.
+  // Mot de passe coupé : plus d'inscription à proposer.
   useEffect(() => {
     if (!passwordAllowed && mode !== "login") setMode("login");
   }, [passwordAllowed, mode]);
@@ -133,28 +126,6 @@ export default function LoginScreen() {
     return () => clearTimeout(t);
   }, [serverUrl]);
 
-  // Debounced reset-code lookup.
-  useEffect(() => {
-    if (mode !== "reset") return;
-    const code = resetCode.trim();
-    if (!code) {
-      setResetInfo(null);
-      return;
-    }
-    setResetChecking(true);
-    const t = setTimeout(async () => {
-      try {
-        await setApiBaseUrl(serverUrl);
-        setResetInfo(await api.getPasswordReset(code));
-      } catch {
-        setResetInfo({ valid: false, error: true });
-      } finally {
-        setResetChecking(false);
-      }
-    }, 400);
-    return () => clearTimeout(t);
-  }, [resetCode, mode, serverUrl]);
-
   const inviteOk = !!invite?.valid;
   const inviteHint = !inviteCode.trim()
     ? null
@@ -170,25 +141,9 @@ export default function LoginScreen() {
     ? "Invitation expirée."
     : "Invitation introuvable.";
 
-  const resetOk = !!resetInfo?.valid;
-  const resetHint = !resetCode.trim()
-    ? null
-    : resetChecking
-    ? "Vérification…"
-    : resetInfo?.error
-    ? "Impossible de vérifier — vérifiez l'adresse du serveur."
-    : resetInfo?.valid
-    ? `Code valide${resetInfo.email ? ` pour ${resetInfo.email}` : ""}`
-    : resetInfo?.used
-    ? "Code déjà utilisé."
-    : resetInfo?.expired
-    ? "Code expiré."
-    : "Code introuvable.";
-
   const ssoShown = mode === "login" && sso.enabled;
   const registerBlocked =
     mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk;
-  const resetBlocked = mode === "reset" && !!resetCode.trim() && !resetOk;
 
   async function testServer() {
     setTesting(true);
@@ -206,7 +161,6 @@ export default function LoginScreen() {
   }
 
   function switchMode(next) {
-    setInfo(null);
     setMode(next);
   }
 
@@ -221,7 +175,6 @@ export default function LoginScreen() {
     ssoStarting.current = controller;
     setSsoBusy(true);
     setSsoError(null);
-    setInfo(null);
     try {
       await startSso({ signal: controller.signal });
       if (controller.signal.aborted) {
@@ -267,7 +220,6 @@ export default function LoginScreen() {
     }
     setServerUrl(base);
     setBusy(true);
-    setInfo(null);
     setSsoError(null);
     try {
       if (mode === "login") {
@@ -290,23 +242,6 @@ export default function LoginScreen() {
         const res = await api.register(body);
         await setToken(res.token);
         login(res.user);
-      } else if (mode === "forgot") {
-        await api.forgotPassword(forgotId.trim());
-        setInfo(
-          "Si un compte correspond, un e-mail vient d'être envoyé avec un lien et un code."
-        );
-      } else if (mode === "reset") {
-        if (!resetOk) {
-          Alert.alert("Erreur", "Code de réinitialisation invalide ou expiré.");
-          return;
-        }
-        if ((password || "").length < 6) {
-          Alert.alert("Erreur", "Le mot de passe doit faire au moins 6 caractères.");
-          return;
-        }
-        const res = await api.resetPassword(resetCode.trim(), password);
-        await setToken(res.token);
-        login(res.user);
       }
     } catch (err) {
       if (err?.message === "password_login_disabled") {
@@ -326,24 +261,16 @@ export default function LoginScreen() {
       ? needsBootstrap
         ? "Ce serveur n'a pas encore de compte."
         : "Bon retour parmi nous."
-      : mode === "register"
-      ? needsBootstrap
-        ? "Création du compte admin (premier compte du serveur)."
-        : "Inscription sur invitation."
-      : mode === "forgot"
-      ? "Réinitialiser votre mot de passe."
-      : "Choisissez un nouveau mot de passe.";
+      : needsBootstrap
+      ? "Création du compte admin (premier compte du serveur)."
+      : "Inscription sur invitation.";
 
   const buttonLabel =
     mode === "login"
       ? "Se connecter"
-      : mode === "register"
-      ? needsBootstrap
-        ? "Créer le compte admin"
-        : "S'inscrire"
-      : mode === "forgot"
-      ? "Envoyer le lien"
-      : "Définir le mot de passe";
+      : needsBootstrap
+      ? "Créer le compte admin"
+      : "S'inscrire";
 
   return (
     <KeyboardAvoidingView
@@ -513,73 +440,36 @@ export default function LoginScreen() {
                 </>
               )}
 
-              {mode === "forgot" && (
+              <View style={styles.passwordRow}>
                 <TextInput
-                  style={styles.input}
-                  placeholder="email ou nom d'utilisateur"
+                  style={[styles.input, styles.passwordInput]}
+                  placeholder="Mot de passe"
+                  secureTextEntry={!showPassword}
                   autoCapitalize="none"
-                  value={forgotId}
-                  onChangeText={setForgotId}
+                  value={password}
+                  onChangeText={setPassword}
                 />
-              )}
-
-              {mode === "reset" && (
-                <>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Code de réinitialisation"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    value={resetCode}
-                    onChangeText={setResetCode}
-                  />
-                  {resetHint && (
-                    <Text
-                      style={[
-                        styles.serverStatus,
-                        { color: resetOk ? "#16A34A" : colors.textMuted },
-                      ]}
-                    >
-                      {resetHint}
-                    </Text>
-                  )}
-                </>
-              )}
-
-              {mode !== "forgot" && (
-                <View style={styles.passwordRow}>
-                  <TextInput
-                    style={[styles.input, styles.passwordInput]}
-                    placeholder={mode === "reset" ? "Nouveau mot de passe" : "Mot de passe"}
-                    secureTextEntry={!showPassword}
-                    autoCapitalize="none"
-                    value={password}
-                    onChangeText={setPassword}
-                  />
-                  <TouchableOpacity
-                    style={styles.pwToggle}
-                    onPress={() => setShowPassword((s) => !s)}
-                    accessibilityLabel={
-                      showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
-                    }
-                  >
-                    <Text style={styles.pwToggleText}>
-                      {showPassword ? "Masquer" : "Afficher"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {info && <Text style={styles.infoLine}>{info}</Text>}
+                <TouchableOpacity
+                  style={styles.pwToggle}
+                  onPress={() => setShowPassword((s) => !s)}
+                  accessibilityLabel={
+                    showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"
+                  }
+                >
+                  <Text style={styles.pwToggleText}>
+                    {showPassword ? "Masquer" : "Afficher"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
               {/* Le bouton Keycloak est le principal quand il est proposé. */}
               <TouchableOpacity
                 style={[
                   styles.btn,
                   ssoShown && styles.btnSecondary,
-                  (registerBlocked || resetBlocked) && styles.btnDisabled,
+                  registerBlocked && styles.btnDisabled,
                 ]}
-                disabled={busy || registerBlocked || resetBlocked}
+                disabled={busy || registerBlocked}
                 onPress={submit}
               >
                 <Text style={[styles.btnText, ssoShown && styles.btnSecondaryText]}>
@@ -587,34 +477,24 @@ export default function LoginScreen() {
                 </Text>
               </TouchableOpacity>
 
-              {mode === "login" && (
+              {mode === "login" && !needsBootstrap && (
                 <>
-                  {!needsBootstrap && (
-                    <TouchableOpacity onPress={() => switchMode("register")}>
-                      <Text style={styles.link}>J'ai une invitation — s'inscrire</Text>
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity onPress={() => switchMode("forgot")}>
-                    <Text style={styles.link}>Mot de passe oublié ?</Text>
+                  <TouchableOpacity onPress={() => switchMode("register")}>
+                    <Text style={styles.link}>J'ai une invitation — s'inscrire</Text>
                   </TouchableOpacity>
+                  {/* Plus de réinitialisation par e-mail (boîte mail commune) :
+                      le recours est Keycloak, ou l'administrateur sans Keycloak. */}
+                  <Text style={styles.passwordHint}>
+                    {sso.enabled
+                      ? "Mot de passe oublié ? Connectez-vous avec Keycloak."
+                      : "Mot de passe oublié ? Contactez l'administrateur du chat."}
+                  </Text>
                 </>
               )}
               {mode === "register" && (
                 <TouchableOpacity onPress={() => switchMode("login")}>
                   <Text style={styles.link}>Déjà un compte ? Se connecter</Text>
                 </TouchableOpacity>
-              )}
-              {(mode === "forgot" || mode === "reset") && (
-                <>
-                  {mode === "forgot" && (
-                    <TouchableOpacity onPress={() => switchMode("reset")}>
-                      <Text style={styles.link}>J'ai déjà un code — réinitialiser</Text>
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity onPress={() => switchMode("login")}>
-                    <Text style={styles.link}>Retour à la connexion</Text>
-                  </TouchableOpacity>
-                </>
               )}
             </>
           )}
@@ -715,7 +595,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginBottom: 10,
   },
-  infoLine: { fontSize: 13, color: "#16A34A", marginBottom: 8 },
   offlineBox: {
     borderWidth: 1,
     borderColor: "#FCA5A5",
@@ -789,6 +668,12 @@ const styles = StyleSheet.create({
   },
   link: {
     color: colors.aubergine,
+    textAlign: "center",
+    marginTop: 12,
+  },
+  passwordHint: {
+    color: colors.textMuted,
+    fontSize: 12,
     textAlign: "center",
     marginTop: 12,
   },

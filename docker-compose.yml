@@ -24,8 +24,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      mail:
-        condition: service_started
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
       JWT_SECRET: ${JWT_SECRET}
@@ -42,15 +40,8 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@murgat-chat.local}
       PORT: "4000"
       CORS_ORIGIN: "*"
-      # Par défaut on cible le Mailpit du compose (dev). Pour basculer sur Brevo
-      # (ou tout autre SMTP), surchargez ces variables dans .env — voir .env.example.
-      SMTP_HOST: ${SMTP_HOST:-mail}
-      SMTP_PORT: ${SMTP_PORT:-1025}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-false}
-      MAIL_FROM: ${MAIL_FROM:-Chat <no-reply@murgat-chat.local>}
+      # Adresse du web app : liens d'invitation (?invite=<code>, remis en main
+      # propre par l'admin : le chat n'envoie aucun e-mail) et retour de Keycloak.
       APP_URL: ${APP_URL:-http://localhost:5173}
       # Version annoncée aux clients (GET /version) pour la bannière de MAJ.
       CLIENT_VERSION: ${CLIENT_VERSION:-}
@@ -109,14 +100,6 @@ services:
       # Server-side state outside of Postgres: VAPID keys, anything else we
       # need to keep across container restarts that isn't user-uploaded.
       - server-meta:/data/meta
-
-  # Mail-catcher: invitation emails land here. UI at http://localhost:8025.
-  mail:
-    image: axllent/mailpit
-    restart: unless-stopped
-    ports:
-      - "8025:8025"
-      - "1025:1025"
 
   web:
     build:

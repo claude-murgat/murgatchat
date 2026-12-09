@@ -42,7 +42,6 @@ model User {
   pushTokens  PushToken[]
   webPushSubscriptions WebPushSubscription[]
   invitations Invitation[]
-  passwordResets PasswordReset[]
   bugReports  BugReport[]
   supportConversations SupportConversation[]
   pollOptionsAdded PollOption[]
@@ -302,19 +301,6 @@ model Invitation {
   inviter User @relation(fields: [invitedBy], references: [id], onDelete: Cascade)
 
   @@index([email])
-}
-
-model PasswordReset {
-  id        String    @id @default(cuid())
-  userId    String
-  token     String    @unique
-  createdAt DateTime  @default(now())
-  expiresAt DateTime
-  usedAt    DateTime?
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
 }
 
 // In-app bug reports. Submitted by any authenticated user, consulted by admins
