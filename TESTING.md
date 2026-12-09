@@ -7,7 +7,7 @@ organisée en quatre couches de test, par ordre de valeur (plus des garde-fous
 
 | Couche | Outil | Ce qu'elle protège | Vérifiée |
 | --- | --- | --- | --- |
-| **Backend** (priorité 1) | Vitest + supertest + socket.io-client | API HTTP, temps réel Socket.IO, crypto, DnD, gating push, invitations + reset password + profil + propriétaire/panel admin — **la source de vérité** pour web/desktop/mobile | ✅ 359 tests |
+| **Backend** (priorité 1) | Vitest + supertest + socket.io-client | API HTTP, temps réel Socket.IO, crypto, DnD, gating push, invitations (jamais par e-mail) + « Mot de passe oublié » supprimé + profil + propriétaire/panel admin — **la source de vérité** pour web/desktop/mobile | ✅ 444 tests |
 | **E2E Web** (priorité 2) | Playwright | Câblage de l'UI web (auth, envoi, édition, suppression, threads, persistance) | ✅ parcours vert |
 | **Mobile** (priorité 3) | `expo export` + smoke APK | Le bundle RN se compile ; l'app se lance | Documentée |
 | **Charge** (k6) | k6 (HTTP + Socket.IO) | Tenue à 150 utilisateurs simultanés (REST + temps réel) | ✅ script validé (smoke) |
@@ -44,11 +44,11 @@ npm test -- test/http/auth.test.js   # un fichier
   schéma (`prisma db push`). Il est supprimé en fin de run.
   - Si `TEST_DATABASE_URL` est défini (ex. en CI), aucun conteneur n'est créé :
     le schéma est poussé sur cette base.
-  - Lève aussi **Mailpit** (`murgat-test-mail`, SMTP 1026 / API 8026) pour capturer les
-    e-mails d'invitation ; les tests interrogent son API HTTP pour vérifier l'envoi + le code.
+  - Pas de capteur d'e-mails : le chat n'en envoie aucun.
 - **`vitest.config.js`** injecte `DATABASE_URL`, `JWT_SECRET`, `MESSAGE_ENCRYPTION_KEY`
-  (clé de test connue), `UPLOAD_DIR`, et `SMTP_HOST`/`SMTP_PORT`/`APP_URL` (→ Mailpit) dans
-  `process.env` de chaque worker, avant l'import de `src/db.js` / `src/crypto.js` / `src/mail.js`.
+  (clé de test connue), `UPLOAD_DIR` et `APP_URL` (liens d'invitation, origine web de la
+  connexion Keycloak) dans `process.env` de chaque worker, avant l'import de `src/db.js` /
+  `src/crypto.js`.
 - **`test/setup.js`** tronque toutes les tables avant chaque test (isolation).
   Les fichiers tournent en série (`fileParallelism: false`) pour partager sans
   risque l'unique base de test.
@@ -64,12 +64,13 @@ npm test -- test/http/auth.test.js   # un fichier
 - `test/unit/` — crypto (round-trip `enc1:`, fallback clair, déchiffrement KO),
   `isUserDnd` (fenêtre ponctuelle + plage quotidienne, passage de minuit).
 - `test/http/` — auth (register **sur invitation** + bootstrap 1er compte admin,
-  login/me/dnd/dnd-schedule/push-token), **invitations** (admin invite → e-mail capturé
-  dans Mailpit avec le code → register via token ; non-admin refusé ; mismatch/expiré/utilisé),
-  **password-reset** (forgot → mail capturé → validation token → reset → auto-login ; pas
-  d'énumération de comptes ; expiré / déjà utilisé ; nouvelle demande invalide les
-  précédentes), **profile** (`PATCH /auth/me` : displayName + changement mdp avec ou sans
-  mot de passe actuel, rejet 401/403/400), **admin-panel** (rôles bootstrap = owner+admin ;
+  login/me/dnd/dnd-schedule/push-token), **invitations** (admin invite → lien + code dans
+  la réponse, rien envoyé par e-mail → register via token ; non-admin refusé ;
+  mismatch/expiré/utilisé), **password-reset-removed** (« Mot de passe oublié » supprimé :
+  les trois anciennes routes répondent `410 password_reset_removed` sans rien changer au
+  compte, plus de modèle ni de table `PasswordReset`), **profile** (`PATCH /auth/me` :
+  displayName + changement mdp avec ou sans mot de passe actuel, rejet 401/403/400),
+  **admin-panel** (rôles bootstrap = owner+admin ;
   `GET /auth/users` admin-only ; `PATCH /auth/users/:id` avec permissions par champ : owner
   seul pour `isAdmin`, owner-pour-admin pour `status=disabled` ; auto-disable/transfer interdits ;
   `POST /auth/transfer-ownership` ; soft delete : login refusé + JWT invalidé via re-check
@@ -143,7 +144,8 @@ npm test -- test/http/auth.test.js   # un fichier
   sur le web → `sso_error=expired` (page d'erreur pour l'app de bureau et Android),
   échange à usage unique qui seul compte la connexion, annuaire (dont un compte relié dont
   le compte Keycloak a été supprimé), bascule du mot de passe (invitations refusées
-  comprises ; une invitation en attente honorée par Keycloak), dernière connexion,
+  comprises, `410` pour l'ancien « Mot de passe oublié » ; une invitation en attente
+  honorée par Keycloak), dernière connexion,
   suppression d'un compte. `test/unit/sso.test.js` : configuration (valeur
   `# commentaire` d'un `.env` ignorée), rôles d'admin, `returnTo`, identifiants.
 
@@ -156,7 +158,8 @@ npm test -- test/http/auth.test.js   # un fichier
 
 ## 2. E2E Web (Playwright)
 
-Parcours complet dans un vrai navigateur : inscription → création d'un salon privé
+Parcours complet dans un vrai navigateur : invitation par l'admin (lien et code affichés
+avec « Le chat n'envoie pas d'e-mail », copie du code) → inscription → création d'un salon privé
 (pour ne pas polluer « Général ») → envoi / édition / suppression d'un message →
 réponse dans un fil → persistance après rechargement → déconnexion.
 `salons-manage.spec.js` : création d'un salon par le « + » en trois étapes avec ajout d'une
@@ -224,7 +227,10 @@ chat ; retour de Keycloak dans un autre onglet → connecté, dans un autre navi
 message ; connexion par mot de passe coupée depuis l'administration (confirmation,
 invitations refusées et expliquées, plus de changement de mot de passe, écran réduit au
 bouton Keycloak avec « Pas de compte Keycloak ? », ancien lien d'invitation expliqué,
-`403` côté API) ; app de bureau avec un faux `__TAURI_INTERNALS__` (« Annuler » ferme la
+`403` côté API) ; plus de « Mot de passe oublié » (le recours est écrit sous le formulaire :
+Keycloak, ou l'administrateur quand la configuration Keycloak est illisible ; un ancien lien
+`/?reset=…` ouvre l'écran de connexion habituel, d'où la connexion marche) ; app de bureau
+avec un faux `__TAURI_INTERNALS__` (« Annuler » ferme la
 page de retour locale de son port, un retour d'une autre connexion est refusé, page de
 confirmation du serveur dans un second navigateur puis renvoi vers `127.0.0.1`, un code
 volé sans le secret ne vaut rien ; ✕ du bandeau pendant l'ouverture du navigateur arrête

@@ -2442,6 +2442,51 @@ l'administration. Rien ne change tant que Keycloak n'est pas configuré sur le s
      `.env` de prod ([docs/keycloak.md](docs/keycloak.md)). Client `murgatchat` créé dans
      Keycloak le 2026-12-08. Sur le TSE, un admin doit installer la 1.6.30.
 
+## Itération 2026-12-09 — plus aucun e-mail d'accès (boîte mail commune)
+
+Pourquoi : toutes les adresses @charlesmurgat.com arrivent dans **une seule boîte mail**,
+lisible par tout le personnel. Tout e-mail qui donne accès à un compte livrait donc ce compte
+à n'importe quel collègue : « Mot de passe oublié » permettait de réinitialiser le mot de
+passe de n'importe qui, et le premier lecteur d'une invitation pouvait créer le compte sous
+l'adresse d'un autre, avec son propre mot de passe (compte ensuite relié par e-mail au vrai
+compte Keycloak de la personne). Décision du propriétaire : le chat n'envoie plus aucun
+e-mail. Cible : 1.6.31 (montée de version à part).
+
+208. **Plus de « Mot de passe oublié »** — serveur : `POST /auth/forgot-password`,
+     `GET /auth/password-reset/:token` et `POST /auth/reset-password` répondent toujours
+     `410 { error: "password_reset_removed" }` (connexion par mot de passe coupée ou non)
+     et ne touchent plus à rien ; table `PasswordReset` supprimée (migration
+     `20261209100000_drop_password_reset`, jetons en attente compris). Web, PWA, app de
+     bureau et appli Android : plus de lien « Mot de passe oublié ? » ni d'écrans de
+     demande et de nouveau mot de passe ; sous le formulaire, « Mot de passe oublié ?
+     Connectez-vous avec Keycloak. » (ou « … Contactez l'administrateur du chat. » sans
+     Keycloak) ; un ancien lien `/?reset=…` ouvre l'écran de connexion habituel. Recours :
+     « Se connecter avec Keycloak » ; mot de passe Keycloak perdu : l'informatique le
+     réinitialise dans la console Keycloak, de vive voix, jamais par e-mail
+     ([docs/keycloak.md](docs/keycloak.md)). Anciens clients (app de bureau 1.6.30 dont le
+     TSE, anciens APK, PWA en cache) : « Envoyer le lien » affiche l'erreur
+     `password_reset_removed` (en rouge sous le formulaire sur le web et l'app de bureau,
+     alerte « Erreur » sur Android) au lieu de « un e-mail vient d'être envoyé » ; un code
+     saisi dans « J'ai déjà un code » n'est jamais validé (« Impossible de vérifier —
+     vérifiez l'adresse du serveur. », bouton grisé).
+209. **Invitations jamais envoyées par e-mail** — `POST /auth/invitations` crée toujours
+     l'invitation (7 jours) et renvoie `{ invitation, token, link }`, sans `emailSent` ;
+     l'inscription avec le code est inchangée. « Inviter un utilisateur » (web, bureau,
+     Android) affiche le lien et le code avec « Copier le lien » / « Copier le code » et dit
+     que rien n'a été envoyé : l'admin les donne lui-même à la personne (en main propre, par
+     SMS…), sans les transférer par e-mail.
+210. **Plus d'envoi d'e-mail du tout** — `server/src/mail.ts` et `nodemailer` (+ ses types)
+     retirés ; `docker-compose.yml` sans `SMTP_*` / `MAIL_FROM` ni service Mailpit
+     (`mail`) ; tests serveur sans Mailpit ; `.env.example`, README, TESTING et
+     docs/keycloak.md à jour (une ligne pour les admins Keycloak : mot de passe temporaire
+     donné de vive voix, jamais « Send email » / « Execute actions »). Au déploiement :
+     `docker compose up -d --remove-orphans` retire l'ancien conteneur Mailpit (ports
+     1025 / 8025) ; les variables `SMTP_*` / `MAIL_FROM` du `.env` de prod sont ignorées et
+     peuvent être retirées. Tests : `server/test/http/password-reset-removed.test.js`
+     (routes en 410, compte inchangé, plus de table), invitations et `sso.test.js` mis à
+     jour ; e2e `sso.spec.js` (indice sous le formulaire, ancien lien `?reset=`) et
+     `journey.spec.js` (invitation : lien, code, « pas d'e-mail », copie).
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier

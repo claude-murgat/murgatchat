@@ -35,9 +35,8 @@ il a des clients natifs (app de bureau, APK Android).
    Web/PWA : un retour sur une connexion déjà terminée ou expirée (retour arrière depuis
    le chat vers la page Keycloak, qui renvoie aussitôt quand sa session est ouverte ; plus
    de 10 minutes passées chez Keycloak) ramène dans le chat plutôt que sur une page
-   d'erreur. Le retour peut arriver dans un autre onglet du même navigateur (lien « mot de
-   passe oublié » ou de vérification d'adresse de Keycloak ouvert depuis la messagerie) :
-   la connexion y aboutit. Dans un autre navigateur, l'écran de connexion demande de
+   d'erreur. Le retour peut arriver dans un autre onglet du même navigateur (étape de
+   Keycloak ouverte dans un nouvel onglet) : la connexion y aboutit. Dans un autre navigateur, l'écran de connexion demande de
    recommencer.
 4. Seul ce client, qui détient le secret, peut échanger le code contre la session
    habituelle du chat (`POST /auth/sso/exchange`). Sur le TSE, une autre session qui
@@ -157,6 +156,15 @@ Puis :
 - Côté comptes : l'adresse e-mail doit être **vérifiée** (*Email verified* ON). Une
   adresse non vérifiée ne relie ni ne crée de compte du chat (sauf
   `KEYCLOAK_TRUST_UNVERIFIED_EMAIL=1`, déconseillé).
+- **Aucun lien d'accès par e-mail** : toutes les adresses @charlesmurgat.com arrivent dans
+  une boîte mail commune, lisible par tout le personnel, donc un e-mail qui donne accès à un
+  compte le livre à n'importe quel collègue. Le chat n'en envoie aucun (plus de « Mot de
+  passe oublié », invitations remises en main propre) ; côté Keycloak, un admin donne un
+  mot de passe temporaire **de vive voix** (*Credentials* → *Reset password*, *Temporary*
+  ON) et n'utilise jamais « Send email » / « Execute actions » (même raison pour l'option
+  *Forgot password* du royaume, *Realm settings* → *Login*, à laisser désactivée). Mot de
+  passe du chat oublié : « Se connecter avec Keycloak » ; mot de passe Keycloak oublié :
+  l'informatique le réinitialise dans la console.
 
 ## 2. Variables du serveur (.env de prod)
 
@@ -204,7 +212,8 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
 ## 3. Déroulé de la bascule
 
 1. **Déployer avec le mot de passe actif** (réglage par défaut). L'écran de connexion
-   propose « Se connecter avec Keycloak » au-dessus du formulaire habituel. Qui se connecte
+   propose « Se connecter avec Keycloak » au-dessus du formulaire habituel, et sous le
+   formulaire « Mot de passe oublié ? Connectez-vous avec Keycloak. ». Qui se connecte
    encore par mot de passe voit le bandeau « Le chat passe à la connexion Keycloak » et son
    bouton « Relier mon compte Keycloak ».
 2. **Suivre l'onglet « Keycloak »** du panneau d'administration (admins du chat) : chaque
@@ -248,8 +257,8 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
    passe » → confirmer. La confirmation compte, parmi les comptes actifs, ceux qui ne
    pourront plus se connecter (absents de Keycloak, adresse non vérifiée, désactivés dans
    Keycloak), ou prévient quand l'annuaire n'a pas pu être vérifié. Les sessions ouvertes
-   restent ouvertes ; connexion, inscription, mot de passe oublié et changement de mot de
-   passe sont refusés ; l'écran de connexion ne montre plus que le bouton Keycloak, avec
+   restent ouvertes ; connexion, inscription et changement de mot de passe sont refusés ;
+   l'écran de connexion ne montre plus que le bouton Keycloak, avec
    « Pas de compte Keycloak ? Demandez-le à l'informatique. ». Les invitations aussi sont
    refusées (les comptes viennent de Keycloak, à la première connexion) ; « Inviter un
    utilisateur » l'explique, et un ancien lien d'invitation ouvre l'écran de connexion
