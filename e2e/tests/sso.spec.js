@@ -358,6 +358,56 @@ test("annuler sur la page Keycloak : « Connexion annulée. »", async ({ page, 
   expect(await page.evaluate(() => localStorage.getItem("chat_token"))).toBeNull();
 });
 
+// Plus de « Mot de passe oublié » (toutes les adresses de l'entreprise arrivent
+// dans une boîte mail commune : un lien de réinitialisation par e-mail livrait
+// n'importe quel compte à n'importe quel collègue). Le recours est indiqué sous
+// le formulaire, et un ancien lien de réinitialisation ouvre l'écran habituel.
+test("plus de « Mot de passe oublié » : le recours est indiqué, un ancien lien de réinitialisation ouvre l'écran habituel", async ({
+  browser,
+  page,
+  request,
+}) => {
+  const owner = await passwordAccount(request, "Patronne E2E");
+  const crashes = [];
+  page.on("pageerror", (e) => crashes.push(e.message));
+
+  await page.goto("/");
+  await expect(keycloakButton(page)).toBeVisible();
+  await expect(page.getByPlaceholder("email ou nom d'utilisateur")).toBeVisible();
+  await expect(page.getByRole("button", { name: /mot de passe oublié/i })).toHaveCount(0);
+  await expect(page.getByText("Mot de passe oublié ? Connectez-vous avec Keycloak.")).toBeVisible();
+  // Sans compte Keycloak, le recours ne mène nulle part : à qui le demander.
+  await expect(page.getByText("Pas de compte Keycloak ? Demandez-le à l'informatique.")).toBeVisible();
+
+  // Ancien lien reçu par e-mail avant la suppression : rien de spécial, la
+  // connexion habituelle (pas de champ de code, pas de « nouveau mot de passe »).
+  await page.goto("/?reset=ancien-code-0123456789abcdef");
+  await expect(keycloakButton(page)).toBeVisible();
+  await expect(page.getByText("Bon retour parmi nous.")).toBeVisible();
+  await expect(page.getByPlaceholder("Code de réinitialisation")).toHaveCount(0);
+  await expect(page.getByPlaceholder("Nouveau mot de passe")).toHaveCount(0);
+  await expect(page.getByText("Mot de passe oublié ? Connectez-vous avec Keycloak.")).toBeVisible();
+  await page.getByPlaceholder("email ou nom d'utilisateur").fill(owner.user.username);
+  await page.getByPlaceholder("Mot de passe").fill("test1234");
+  await page.getByRole("button", { name: "Se connecter", exact: true }).click();
+  await expect(page.getByPlaceholder("Message dans #Général")).toBeVisible();
+
+  // Sans Keycloak (configuration Keycloak illisible : l'écran retombe sur le
+  // mot de passe seul) : s'adresser à l'administrateur.
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  other.on("pageerror", (e) => crashes.push(e.message));
+  await other.route("**/auth/sso/config", (route) => route.abort());
+  await other.goto("/?reset=autre-ancien-code");
+  await expect(other.getByPlaceholder("email ou nom d'utilisateur")).toBeVisible();
+  await expect(other.getByText("Mot de passe oublié ? Contactez l'administrateur du chat.")).toBeVisible();
+  await expect(other.getByText(/Pas de compte Keycloak/)).toHaveCount(0);
+  await expect(keycloakButton(other)).toHaveCount(0);
+  await expect(other.getByRole("button", { name: /mot de passe oublié/i })).toHaveCount(0);
+  await context.close();
+  expect(crashes).toEqual([]);
+});
+
 test("connexion par mot de passe coupée : seul le bouton Keycloak reste", async ({
   browser,
   request,

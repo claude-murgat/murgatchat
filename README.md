@@ -7,7 +7,7 @@ Copie graphiquement inspirée de Slack avec :
 - **Desktop** Tauri 2 (Windows, Linux en .deb / .rpm / .AppImage) — réutilise le React, ajoute system tray + notifications natives
 - **Mobile** React Native via Expo (Android) ; **iOS** passe par la **PWA** (Safari → écran d'accueil)
 - **Docker** `docker-compose` pour DB + backend + web
-- **Fonctionnalités** : auth JWT, salons publics/privés, messages directs (+ auto-DM « notes pour soi »), *Ne pas déranger*, **messages planifiés** (créer / modifier / supprimer), réponses inline (citation cliquable), **rendu Markdown** (GFM : gras, code inline + blocs colorés, listes, liens, tables…) — le texte mis en forme collé (réponse de Claude, Word, Google Docs, mail) est traduit en Markdown, listes imbriquées comprises, **pièces jointes chiffrées at-rest** + bodies chiffrés (AES-256-GCM), recherche full-text, notifications temps réel, **notifications système** (toast Windows/macOS via Tauri ou API browser)
+- **Fonctionnalités** : auth JWT, connexion Keycloak (SSO), **inscription sur invitation** (lien + code remis en main propre par un admin — le chat n'envoie **aucun e-mail**, voir [Auth & sécurité](#auth--sécurité)), salons publics/privés, messages directs (+ auto-DM « notes pour soi »), *Ne pas déranger*, **messages planifiés** (créer / modifier / supprimer), réponses inline (citation cliquable), **rendu Markdown** (GFM : gras, code inline + blocs colorés, listes, liens, tables…) — le texte mis en forme collé (réponse de Claude, Word, Google Docs, mail) est traduit en Markdown, listes imbriquées comprises, **pièces jointes chiffrées at-rest** + bodies chiffrés (AES-256-GCM), recherche full-text, notifications temps réel, **notifications système** (toast Windows/macOS via Tauri ou API browser)
 
 ```
 .
@@ -56,7 +56,7 @@ Au démarrage, le serveur applique les **migrations versionnées** (`prisma migr
 
 ### Premiers pas
 
-1. Crée deux comptes depuis l'écran d'inscription (un dans une fenêtre privée pour tester en parallèle).
+1. Crée le premier compte depuis l'écran de connexion (« Créer le compte admin » : il devient admin). Pour un second compte : menu utilisateur → *Inviter un utilisateur* → le lien et le code s'affichent (rien n'est envoyé par e-mail) ; ouvre le lien, ou « J'ai une invitation — s'inscrire » avec le code, dans une fenêtre privée pour tester en parallèle (invitation valable 7 jours).
 2. `+` à côté de *Salons* → créer un salon, inviter des membres.
 3. `+` à côté de *Messages directs* → démarrer un DM.
 4. Composer :
@@ -311,7 +311,7 @@ Tables (Prisma) :
 | `UPLOAD_DIR`               | `/data/uploads`         | répertoire de stockage des PJ                     |
 | `PORT`                     | `4000`                  | port HTTP                                         |
 | `CORS_ORIGIN`              | `*`                     | origine CORS autorisée                            |
-| `APP_URL`                  | `http://localhost:5173` | adresse du web app (liens d'invitation) ; seule origine web acceptée en retour de connexion Keycloak |
+| `APP_URL`                  | `http://localhost:5173` | adresse du web app (liens d'invitation `?invite=<code>`, affichés à l'admin, jamais envoyés par e-mail) ; seule origine web acceptée en retour de connexion Keycloak |
 | `KEYCLOAK_URL`             | (vide = SSO coupé)      | Keycloak vu par le navigateur, ex. `https://auth.charlesmurgat.com` |
 | `KEYCLOAK_REALM`           | (vide = SSO coupé)      | realm (`charlesmurgat`)                           |
 | `KEYCLOAK_CLIENT_ID`       | (vide = SSO coupé)      | client confidentiel du chat (`murgatchat`)        |
@@ -324,6 +324,10 @@ Tables (Prisma) :
 | `PASSWORD_LOGIN_FORCE`     | (vide)                  | secours : `1` = connexion par mot de passe toujours permise (panne de Keycloak) |
 
 Génère une clé prod avec : `openssl rand -hex 32`.
+
+Aucune variable d'envoi d'e-mail : le chat n'envoie aucun e-mail (voir
+[Auth & sécurité](#auth--sécurité)). Celles d'un ancien `.env` (serveur SMTP, expéditeur)
+sont ignorées et peuvent être retirées.
 
 La connexion Keycloak ne s'active qu'avec les cinq variables `KEYCLOAK_URL`, `KEYCLOAK_REALM`,
 `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` et `KEYCLOAK_REDIRECT_URI` ; fiche pour
@@ -338,6 +342,10 @@ l'administrateur Keycloak, valeurs de prod et déroulé de la bascule dans
 | POST    | `/auth/register`                   | inscription                                  |
 | POST    | `/auth/login`                      | connexion                                    |
 | GET     | `/auth/me`                         | utilisateur courant                          |
+| POST    | `/auth/invitations`                | `{ email }` → `{ invitation, token, link }` (admin) : invitation valable 7 jours, **jamais envoyée par e-mail** — l'admin remet le lien ou le code ; `403 password_login_disabled` une fois le mot de passe coupé |
+| GET     | `/auth/invitations`                | invitations et leur état (admin)             |
+| GET     | `/auth/invitations/:token`         | validité d'un code + adresse invitée, pour préremplir l'inscription (public) |
+| POST · GET · POST | `/auth/forgot-password` · `/auth/password-reset/:token` · `/auth/reset-password` | **supprimées** (« Mot de passe oublié ») : `410 { error: "« Mot de passe oublié » n'existe plus : connectez-vous avec Keycloak ou contactez l'administrateur du chat.", code: "password_reset_removed" }`, gardées pour que les anciens clients affichent une erreur lisible (ils montrent `error` tel quel) |
 | GET     | `/auth/sso/config`                 | `{ enabled, passwordLogin }` : ce qu'affiche l'écran de connexion (public) |
 | POST    | `/auth/sso/start`                  | `{ returnTo, client, link? }` → `{ url, loginId, secret }` : démarre une connexion Keycloak (public) ; `link: true` (« Relier mon compte Keycloak ») exige le jeton de la session, et la connexion ne peut mener qu'à ce compte (sinon `sso_error=email_mismatch` ou `conflict`) |
 | GET     | `/auth/sso/callback`               | retour du navigateur depuis Keycloak, renvoie vers `returnTo` avec `sso_login` + `sso_code` (ou `sso_error`) ; app de bureau et APK : page « Connecter l'application … ? » d'abord ; web : connexion déjà terminée ou expirée → `sso_error=expired` |
@@ -589,6 +597,29 @@ Le code est **100 % JS/JSX** — TypeScript sert d'**analyseur**, jamais de comp
   compte de la session (jamais de second compte quand les adresses diffèrent). Un admin
   peut couper la connexion par mot de passe (et avec elle les invitations) depuis l'onglet
   « Keycloak » de l'administration. Voir [docs/keycloak.md](docs/keycloak.md).
+- **Aucun e-mail d'accès** : toutes les adresses @charlesmurgat.com arrivent dans une boîte
+  mail commune, lisible par tout le personnel ; un e-mail qui donne accès à un compte le
+  livrerait à n'importe quel collègue. Le chat n'envoie donc aucun e-mail : pas de « Mot de
+  passe oublié » (recours : « Se connecter avec Keycloak » ; pas de compte Keycloak :
+  l'informatique en crée un ; mot de passe Keycloak perdu : réinitialisé par
+  l'informatique dans la console Keycloak, sans e-mail — voir
+  [docs/keycloak.md](docs/keycloak.md)), et une invitation (lien + code, 7 jours) est
+  remise en main propre par l'admin qui la crée. Les invitations encore en attente à la
+  mise à jour 1.6.31 (envoyées par e-mail) expirent dans la migration
+  `20261209100000_drop_password_reset` : les refaire et les remettre en main propre.
+- **Mot de passe oublié sans Keycloak** (Keycloak pas configuré, ou personne sans compte
+  Keycloak : l'écran de connexion dit « Contactez l'administrateur du chat ») :
+  l'administrateur du serveur pose un mot de passe temporaire et le donne **de vive voix**
+  (jamais par e-mail) ; la personne le change ensuite dans *Mon profil* :
+
+  ```bash
+  docker compose exec server node scripts/set-password.js <e-mail ou identifiant>
+  # Mot de passe temporaire de Léa Martin (lea, lea@exemple.fr) :
+  #   k7m2-xq9h-4tbe
+  ```
+
+  Compte introuvable ou désactivé : rien ne change (code de sortie 1). Aucune route ni
+  écran ne le permet : il faut la main sur le serveur.
 - **CORS `*`** : OK en dev, à restreindre en prod.
 - **Pas de HTTPS direct** sur le backend : à reverse-proxier (Caddy/nginx) en prod.
 - **Conteneurs non-root** : serveur en user `node`, web sur base `nginx-unprivileged`

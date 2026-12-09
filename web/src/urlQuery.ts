@@ -1,5 +1,5 @@
-// Paramètres de l'adresse de la page (liens d'invitation, de réinitialisation,
-// retour de la connexion Keycloak). Partagé par Login.tsx et sso.ts.
+// Paramètres de l'adresse de la page (liens d'invitation, retour de la connexion
+// Keycloak). Partagé par Login.tsx et sso.ts.
 
 export function tokenFromUrl(key: string) {
   try {

@@ -1,13 +1,13 @@
 import { useState, useEffect, useCallback, type FormEvent, type ReactNode } from "react";
 import { api, setToken, getApiBaseUrl, setApiBaseUrl, pingServer } from "../api.ts";
 import type { SsoConfig, User } from "../types.ts";
-import { tokenFromUrl, clearUrlQuery } from "../urlQuery.ts";
+import { tokenFromUrl } from "../urlQuery.ts";
 import { useSsoLogin, type SsoSession } from "../sso.ts";
 // Intégré au bundle (data URI) : affiché hors ligne et dans l'appli de bureau.
 import logoBlanc from "../brand/logo-murgat-chat-blanc.svg?inline";
 
 /** Écran courant du formulaire. */
-type Mode = "login" | "register" | "forgot" | "reset";
+type Mode = "login" | "register";
 
 /** Champs saisis — un seul état partagé par tous les modes. */
 interface FormState {
@@ -37,15 +37,6 @@ interface InviteInfo {
   error?: boolean;
 }
 
-/** Réponse de GET /auth/password-reset/:token (même convention d'échec local). */
-interface ResetInfo {
-  valid?: boolean;
-  expired?: boolean;
-  used?: boolean;
-  email?: string;
-  error?: boolean;
-}
-
 interface LoginProps {
   onLoggedIn: (user: User) => void;
   /** Session enregistrée non reprise faute de serveur joignable (jeton conservé). */
@@ -72,10 +63,10 @@ export default function Login({
   ssoError,
   topBanner,
 }: LoginProps) {
+  // Un ancien lien de réinitialisation du mot de passe (?reset=…, fonction
+  // supprimée) n'a plus d'effet : écran de connexion habituel.
   const urlInvite = tokenFromUrl("invite");
-  const urlReset = tokenFromUrl("reset");
-  const initialMode: Mode = urlReset ? "reset" : urlInvite ? "register" : "login";
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const [mode, setMode] = useState<Mode>(urlInvite ? "register" : "login");
 
   const [form, setForm] = useState<FormState>({
     emailOrUsername: "",
@@ -87,7 +78,6 @@ export default function Login({
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState(() => getApiBaseUrl());
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
   const [testing, setTesting] = useState(false);
@@ -109,28 +99,17 @@ export default function Login({
   const ssoLogin = useSsoLogin(onSsoSession, ssoError);
   const passwordAllowed = sso.passwordLogin;
   // Mot de passe coupé : l'écran se réduit au bouton Keycloak, même arrivé par
-  // un lien d'invitation ou de réinitialisation (un message dit pourquoi).
+  // un lien d'invitation (un message dit pourquoi).
   const view: Mode = passwordAllowed ? mode : "login";
-  const linkNotice = passwordAllowed
-    ? null
-    : urlInvite
+  const linkNotice =
+    !passwordAllowed && urlInvite
       ? "Les inscriptions passent désormais par Keycloak : connectez-vous avec votre compte Keycloak, votre compte du chat sera créé."
-      : urlReset
-        ? "La connexion par mot de passe est désactivée : connectez-vous avec votre compte Keycloak."
-        : null;
+      : null;
 
   // Invite flow
   const [inviteCode, setInviteCode] = useState(urlInvite);
   const [invite, setInvite] = useState<InviteInfo | null>(null);
   const [inviteChecking, setInviteChecking] = useState(false);
-
-  // Forgot flow
-  const [forgotId, setForgotId] = useState("");
-
-  // Reset flow
-  const [resetCode, setResetCode] = useState(urlReset);
-  const [resetInfo, setResetInfo] = useState<ResetInfo | null>(null); // {valid, expired, used, email}
-  const [resetChecking, setResetChecking] = useState(false);
 
   function update(k: keyof FormState, v: string) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -214,28 +193,6 @@ export default function Login({
     return () => clearTimeout(t);
   }, [inviteCode, mode, serverUrl, needsBootstrap]);
 
-  // Validate the reset code, to show the (masked) email.
-  useEffect(() => {
-    if (mode !== "reset") return;
-    const code = resetCode.trim();
-    if (!code) {
-      setResetInfo(null);
-      return;
-    }
-    setResetChecking(true);
-    const t = setTimeout(async () => {
-      try {
-        setApiBaseUrl(serverUrl);
-        setResetInfo(await api.getPasswordReset(code));
-      } catch {
-        setResetInfo({ valid: false, error: true });
-      } finally {
-        setResetChecking(false);
-      }
-    }, 400);
-    return () => clearTimeout(t);
-  }, [resetCode, mode, serverUrl]);
-
   const inviteOk = !!invite?.valid;
   const inviteHint = !inviteCode.trim()
     ? null
@@ -251,24 +208,8 @@ export default function Login({
     ? "Invitation expirée."
     : "Invitation introuvable.";
 
-  const resetOk = !!resetInfo?.valid;
-  const resetHint = !resetCode.trim()
-    ? null
-    : resetChecking
-    ? "Vérification…"
-    : resetInfo?.error
-    ? "Impossible de vérifier — vérifiez l'adresse du serveur."
-    : resetInfo?.valid
-    ? `Code valide${resetInfo.email ? ` pour ${resetInfo.email}` : ""}`
-    : resetInfo?.used
-    ? "Code déjà utilisé."
-    : resetInfo?.expired
-    ? "Code expiré."
-    : "Code introuvable.";
-
   function switchMode(next: Mode) {
     setError(null);
-    setInfo(null);
     setMode(next);
   }
 
@@ -285,7 +226,6 @@ export default function Login({
     setServerUrl(base);
     setBusy(true);
     setError(null);
-    setInfo(null);
     try {
       if (mode === "login") {
         const res = await api.login({
@@ -319,25 +259,6 @@ export default function Login({
         const res = await api.register(body);
         setToken(res.token);
         onLoggedIn(res.user);
-      } else if (mode === "forgot") {
-        await api.forgotPassword(forgotId.trim());
-        setInfo(
-          "Si un compte correspond, un e-mail vient d'être envoyé avec un lien et un code de réinitialisation."
-        );
-      } else if (mode === "reset") {
-        const code = resetCode.trim();
-        if (!code || !resetOk) {
-          setError("Code de réinitialisation invalide ou expiré.");
-          return;
-        }
-        if ((form.password || "").length < 6) {
-          setError("Le mot de passe doit faire au moins 6 caractères.");
-          return;
-        }
-        const res = await api.resetPassword(code, form.password);
-        clearUrlQuery();
-        setToken(res.token);
-        onLoggedIn(res.user);
       }
     } catch (err) {
       const message = (err instanceof Error ? err.message : "") || "Erreur";
@@ -355,7 +276,6 @@ export default function Login({
 
   function startSso() {
     setError(null);
-    setInfo(null);
     const base = setApiBaseUrl(serverUrl);
     if (base) setServerUrl(base);
     ssoLogin.start(base);
@@ -366,13 +286,9 @@ export default function Login({
       ? needsBootstrap && passwordAllowed
         ? "Ce serveur n'a pas encore de compte."
         : "Bon retour parmi nous."
-      : view === "register"
-      ? needsBootstrap
-        ? "Création du compte admin (premier compte du serveur)."
-        : "Inscription sur invitation."
-      : view === "forgot"
-      ? "Réinitialiser votre mot de passe."
-      : "Choisissez un nouveau mot de passe.";
+      : needsBootstrap
+      ? "Création du compte admin (premier compte du serveur)."
+      : "Inscription sur invitation.";
 
   return (
     <div className="min-h-screen flex flex-col bg-linear-to-br from-aubergine-900 via-aubergine-800 to-aubergine-700">
@@ -560,38 +476,11 @@ export default function Login({
               </>
             )}
 
-            {view === "forgot" && (
-              <input
-                className="w-full border rounded-md px-3 py-2"
-                placeholder="email ou nom d'utilisateur"
-                value={forgotId}
-                onChange={(e) => setForgotId(e.target.value)}
-                required
-              />
-            )}
-
-            {view === "reset" && (
-              <div className="space-y-1">
-                <input
-                  className="w-full border rounded-md px-3 py-2"
-                  placeholder="Code de réinitialisation"
-                  value={resetCode}
-                  onChange={(e) => setResetCode(e.target.value)}
-                  required
-                />
-                {resetHint && (
-                  <div className={`text-xs ${resetOk ? "text-green-600" : "text-slate-500"}`}>
-                    {resetHint}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {passwordAllowed && view !== "forgot" && (
+            {passwordAllowed && (
               <div className="relative">
                 <input
                   className="w-full border rounded-md px-3 py-2 pr-11"
-                  placeholder={mode === "reset" ? "Nouveau mot de passe" : "Mot de passe"}
+                  placeholder="Mot de passe"
                   type={showPassword ? "text" : "password"}
                   value={form.password}
                   onChange={(e) => update("password", e.target.value)}
@@ -619,7 +508,6 @@ export default function Login({
             )}
 
             {error && <div className="text-sm text-red-600">{error}</div>}
-            {info && <div className="text-sm text-green-700">{info}</div>}
 
             {passwordAllowed && (
               <button
@@ -627,8 +515,7 @@ export default function Login({
                 disabled={
                   busy ||
                   ssoLogin.phase !== "idle" ||
-                  (mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk) ||
-                  (mode === "reset" && !!resetCode.trim() && !resetOk)
+                  (mode === "register" && !needsBootstrap && !!inviteCode.trim() && !inviteOk)
                 }
                 className={`w-full font-medium rounded-md py-2 disabled:opacity-60 ${
                   // Keycloak en bouton principal : le mot de passe passe au second plan.
@@ -641,13 +528,9 @@ export default function Login({
                   ? "..."
                   : mode === "login"
                   ? "Se connecter"
-                  : mode === "register"
-                  ? needsBootstrap
-                    ? "Créer le compte admin"
-                    : "S'inscrire"
-                  : mode === "forgot"
-                  ? "Envoyer le lien"
-                  : "Définir le mot de passe"}
+                  : needsBootstrap
+                  ? "Créer le compte admin"
+                  : "S'inscrire"}
               </button>
             )}
 
@@ -664,13 +547,23 @@ export default function Login({
                         J'ai une invitation — s'inscrire
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => switchMode("forgot")}
-                      className="w-full text-aubergine-700 text-sm hover:underline"
-                    >
-                      Mot de passe oublié ?
-                    </button>
+                    {/* Plus de réinitialisation par e-mail (boîte mail commune) :
+                        le recours est Keycloak (sans compte Keycloak : l'informatique
+                        le crée), ou l'administrateur sans Keycloak (mot de passe
+                        temporaire, server/scripts/set-password.js). Rien à rappeler
+                        sur un serveur encore sans compte. */}
+                    {!needsBootstrap &&
+                      (sso.enabled ? (
+                        <p className="pt-1 text-xs text-slate-500 text-center">
+                          Mot de passe oublié ? Connectez-vous avec Keycloak.
+                          <br />
+                          Pas de compte Keycloak ? Demandez-le à l'informatique.
+                        </p>
+                      ) : (
+                        <p className="pt-1 text-xs text-slate-500 text-center">
+                          Mot de passe oublié ? Contactez l'administrateur du chat.
+                        </p>
+                      ))}
                   </>
                 )}
                 {mode === "register" && (
@@ -681,29 +574,6 @@ export default function Login({
                   >
                     Déjà un compte ? Se connecter
                   </button>
-                )}
-                {(mode === "forgot" || mode === "reset") && (
-                  <>
-                    {mode === "forgot" && (
-                      <button
-                        type="button"
-                        onClick={() => switchMode("reset")}
-                        className="w-full text-aubergine-700 text-sm hover:underline"
-                      >
-                        J'ai déjà un code — réinitialiser
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearUrlQuery();
-                        switchMode("login");
-                      }}
-                      className="w-full text-aubergine-700 text-sm hover:underline"
-                    >
-                      Retour à la connexion
-                    </button>
-                  </>
                 )}
               </div>
             )}

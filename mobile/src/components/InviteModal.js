@@ -9,17 +9,20 @@ import {
   StyleSheet,
   Platform,
 } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { api } from "../api";
 import { colors } from "../theme";
 
-// Admin-only "Inviter un utilisateur" UI. Mirrors web/src/components/InviteModal.jsx:
-// create an invitation by email, show the email-sent status + link/code so the
-// admin can share it manually, and list existing invitations with their status.
+// Admin-only "Inviter un utilisateur" UI. Mirrors web/src/components/InviteModal.tsx:
+// create an invitation by email, show the link + code (with copy buttons) that the
+// admin hands over in person — never e-mailed: every company address lands in one
+// shared mailbox — and list existing invitations with their status.
 export default function InviteModal({ visible, onClose }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [result, setResult] = useState(null); // { link, emailSent, token }
+  const [result, setResult] = useState(null); // { email, link, token } ; link null sans APP_URL
+  const [copied, setCopied] = useState(null); // "link" | "code" | null
   const [invitations, setInvitations] = useState([]);
 
   async function refresh() {
@@ -39,9 +42,11 @@ export default function InviteModal({ visible, onClose }) {
     setBusy(true);
     setError(null);
     setResult(null);
+    setCopied(null);
     try {
-      const res = await api.createInvitation(email.trim());
-      setResult({ link: res.link, emailSent: res.emailSent, token: res.token });
+      const invited = email.trim();
+      const res = await api.createInvitation(invited);
+      setResult({ email: res.invitation?.email || invited, link: res.link || null, token: res.token });
       setEmail("");
       refresh();
     } catch (err) {
@@ -51,13 +56,24 @@ export default function InviteModal({ visible, onClose }) {
     }
   }
 
+  async function copy(what, text) {
+    try {
+      await Clipboard.setStringAsync(text);
+      setCopied(what);
+      setTimeout(() => setCopied((c) => (c === what ? null : c)), 2000);
+    } catch {
+      setError("Copie impossible — sélectionnez le texte et copiez-le à la main.");
+    }
+  }
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={styles.card} onPress={() => {}}>
           <Text style={styles.title}>Inviter un utilisateur</Text>
           <Text style={styles.subtitle}>
-            Un e-mail d'invitation est envoyé ; vous pouvez aussi partager le lien/code.
+            Rien n'est envoyé par e-mail : vous remettez vous-même le lien ou le code à la
+            personne.
           </Text>
 
           <View style={styles.row}>
@@ -82,15 +98,42 @@ export default function InviteModal({ visible, onClose }) {
           {error && <Text style={styles.error}>{error}</Text>}
           {result && (
             <View style={styles.resultBox}>
-              <Text style={{ color: result.emailSent ? "#16A34A" : "#B45309" }}>
-                {result.emailSent
-                  ? "E-mail envoyé ✓"
-                  : "E-mail non envoyé (SMTP non configuré) — partagez le lien :"}
+              <Text style={styles.created}>
+                Invitation créée pour {result.email} — valable 7 jours.
               </Text>
-              {result.link && <Text style={styles.link}>{result.link}</Text>}
-              <Text style={styles.codeLine}>
-                Code : <Text style={styles.code}>{result.token}</Text>
+              {/* Sans APP_URL côté serveur, pas de lien : le code seul. */}
+              <Text style={styles.noMail}>
+                {result.link
+                  ? "Le chat n'envoie pas d'e-mail : donnez vous-même ce lien ou ce code à la personne (en main propre, par SMS…). Ne les transférez pas par e-mail : la boîte mail est commune à tout le personnel."
+                  : "Le chat n'envoie pas d'e-mail : donnez vous-même ce code à la personne (en main propre, par SMS…). Ne le transférez pas par e-mail : la boîte mail est commune à tout le personnel."}
               </Text>
+              {result.link ? (
+                <View style={styles.copyRow}>
+                  <Text style={[styles.link, styles.copyText]} selectable>
+                    {result.link}
+                  </Text>
+                  <Pressable style={styles.copyBtn} onPress={() => copy("link", result.link)}>
+                    <Text style={styles.copyBtnText}>
+                      {copied === "link" ? "Copié ✓" : "Copier le lien"}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Text style={styles.codeLine}>
+                  Pas de lien (adresse du web app non configurée sur le serveur) : donnez le
+                  code, à saisir dans « J'ai une invitation — s'inscrire ».
+                </Text>
+              )}
+              <View style={styles.copyRow}>
+                <Text style={[styles.codeLine, styles.copyText]} selectable>
+                  Code : <Text style={styles.code}>{result.token}</Text>
+                </Text>
+                <Pressable style={styles.copyBtn} onPress={() => copy("code", result.token)}>
+                  <Text style={styles.copyBtnText}>
+                    {copied === "code" ? "Copié ✓" : "Copier le code"}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           )}
 
@@ -175,6 +218,27 @@ const styles = StyleSheet.create({
     marginTop: 10,
     gap: 4,
   },
+  created: { color: "#16A34A", fontWeight: "600" },
+  noMail: {
+    color: "#78350F",
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FCD34D",
+    borderRadius: 6,
+    padding: 8,
+    fontSize: 13,
+  },
+  copyRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  copyText: { flex: 1 },
+  copyBtn: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: colors.white,
+  },
+  copyBtnText: { color: colors.text, fontSize: 12, fontWeight: "600" },
   link: { color: colors.aubergine },
   codeLine: { color: colors.textMuted },
   code: { fontFamily: Platform.OS === "ios" ? "Courier" : "monospace", color: colors.text },

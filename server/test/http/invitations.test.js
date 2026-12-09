@@ -3,7 +3,7 @@ import request from "supertest";
 import { createServer } from "../../src/index.ts";
 import { registerUser, authed } from "../helpers/api.js";
 import { prisma } from "../helpers/db.js";
-import { findInvitationEmail } from "../helpers/mail.js";
+import { TEST_APP_URL } from "../testEnv.js";
 
 let app, io;
 beforeAll(() => {
@@ -16,20 +16,19 @@ afterAll(() => {
 const uniq = () => Date.now().toString(36) + Math.floor(Math.random() * 1e4);
 
 describe("invitations", () => {
-  it("admin invites → email is caught (with code) → registration works → token consumed", async () => {
+  it("admin invites → link + code returned, nothing e-mailed → registration works → token consumed", async () => {
     const admin = await registerUser(app); // bootstrap = admin
     const email = `invitee_${uniq()}@test.local`;
 
     const inv = await authed(app, admin.token).post("/auth/invitations").send({ email });
     expect(inv.status).toBe(200);
     expect(inv.body.token).toBeTruthy();
-    expect(inv.body.link).toContain(inv.body.token);
-
-    // The invitation email landed in Mailpit and contains the code.
-    const mail = await findInvitationEmail(email);
-    expect(mail).not.toBeNull();
-    expect(mail.subject).toMatch(/[Ii]nvitation/);
-    expect(mail.text).toContain(inv.body.token);
+    // Never e-mailed (shared company mailbox): the admin hands the link or the
+    // code over in person, so the response carries both and no e-mail status.
+    expect(inv.body.link).toBe(`${TEST_APP_URL}/?invite=${inv.body.token}`);
+    expect(Object.keys(inv.body).sort()).toEqual(["invitation", "link", "token"]);
+    expect(inv.body).not.toHaveProperty("emailSent");
+    expect(inv.body.invitation).toMatchObject({ email, pending: true, link: inv.body.link });
 
     const reg = await request(app).post("/auth/register").send({
       token: inv.body.token,

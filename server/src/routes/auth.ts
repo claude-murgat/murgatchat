@@ -8,7 +8,6 @@ import { z } from "zod";
 import { prisma } from "../db.ts";
 import { signToken, requireAuth } from "../auth.ts";
 import { broadcastMembers, ensureSelfDm, syncSalonAdminsOf } from "./channels.ts";
-import { sendInvitationEmail, sendPasswordResetEmail, inviteLink } from "../mail.ts";
 import { getVapidPublicKey } from "../webpush.ts";
 import { verifyReadToken } from "../pushReadToken.ts";
 import { revokeUserSessions } from "../socket.ts";
@@ -70,8 +69,7 @@ export async function welcomeAccount(io: Server | null | undefined, userId: stri
 }
 
 // Connexion par mot de passe coupée depuis le panneau d'admin (Keycloak seul,
-// routes/sso.ts) : tout ce qui crée, vérifie ou réinitialise un mot de passe est
-// refusé. Sans Keycloak configuré, toujours permise (voir passwordLoginEnabled).
+// routes/sso.ts) : tout ce qui crée ou vérifie un mot de passe est refusé. Sans Keycloak configuré, toujours permise (voir passwordLoginEnabled).
 async function requirePasswordLogin(_req: Request, res: Response, next: NextFunction) {
   if (!(await passwordLoginEnabled())) {
     return res.status(403).json({ error: "password_login_disabled" });
@@ -248,101 +246,28 @@ router.patch("/me", requireAuth, async (req, res) => {
   res.json({ user: accountUser(updated) });
 });
 
-// --- Password reset ---------------------------------------------------------
-// Anti-enumeration: forgot-password ALWAYS returns 200 regardless of whether
-// the account exists. The reset row + email are only created/sent if it does.
-const RESET_TTL_MS = 60 * 60 * 1000;
-const forgotSchema = z.object({ emailOrUsername: z.string().min(1) });
-
-router.post("/forgot-password", requirePasswordLogin, async (req, res) => {
-  const parsed = forgotSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const id = parsed.data.emailOrUsername.trim();
-
-  const user = await prisma.user.findFirst({
-    where: { OR: [{ email: id.toLowerCase() }, { email: id }, { username: id.toLowerCase() }] },
-  });
-  if (user) {
-    // Invalidate any pending reset for this user, then mint a new one.
-    await prisma.passwordReset.deleteMany({
-      where: { userId: user.id, usedAt: null },
-    });
-    const token = crypto.randomBytes(24).toString("hex");
-    await prisma.passwordReset.create({
-      data: {
-        userId: user.id,
-        token,
-        expiresAt: new Date(Date.now() + RESET_TTL_MS),
-      },
-    });
-    try {
-      await sendPasswordResetEmail({
-        to: user.email,
-        token,
-        displayName: user.displayName,
-      });
-    } catch (e) {
-      console.error("[reset] email send failed:", e instanceof Error ? e.message : e);
-    }
-  }
-  res.json({ ok: true });
-});
-
-// Validate a reset token (public) — reveals only the masked email so the UI
-// can confirm to the user "you're resetting alice@…" without leaking accounts.
-router.get("/password-reset/:token", async (req, res) => {
-  const row = await prisma.passwordReset.findUnique({
-    where: { token: req.params.token },
-    include: { user: true },
-  });
-  if (!row) return res.status(404).json({ valid: false, error: "not_found" });
-  const expired = row.expiresAt < new Date();
-  const used = !!row.usedAt;
-  res.json({
-    valid: !expired && !used,
-    expired,
-    used,
-    email: row.user ? maskEmail(row.user.email) : null,
-  });
-});
-
-const resetSchema = z.object({
-  token: z.string().min(8),
-  password: z.string().min(6).max(200),
-});
-
-router.post("/reset-password", requirePasswordLogin, async (req, res) => {
-  const parsed = resetSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const { token, password } = parsed.data;
-
-  const row = await prisma.passwordReset.findUnique({ where: { token } });
-  if (!row || row.usedAt) return res.status(403).json({ error: "invalid_token" });
-  if (row.expiresAt < new Date()) return res.status(403).json({ error: "expired_token" });
-
-  const passwordHash = await bcrypt.hash(password, 10);
-  const [, , user] = await prisma.$transaction([
-    prisma.passwordReset.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
-    // Defence in depth: invalidate any OTHER pending reset for this user.
-    prisma.passwordReset.deleteMany({
-      where: { userId: row.userId, usedAt: null, NOT: { id: row.id } },
-    }),
-    prisma.user.update({
-      where: { id: row.userId },
-      data: { passwordHash, lastLoginAt: new Date(), lastLoginMethod: "password" },
-    }),
-  ]);
-  // Auto-login after a successful reset so the user lands in the app.
-  const authToken = signToken(user);
-  res.json({ token: authToken, user: accountUser(user) });
-});
-
-function maskEmail(email: string) {
-  const [local, domain] = String(email).split("@");
-  if (!domain) return email;
-  const head = local.slice(0, Math.min(2, local.length));
-  return `${head}${local.length > 2 ? "***" : ""}@${domain}`;
+// --- Mot de passe oublié : supprimé -----------------------------------------
+// Toutes les adresses @charlesmurgat.com arrivent dans une boîte mail commune,
+// lisible par tout le personnel : un lien de réinitialisation envoyé par e-mail
+// permettait à n'importe quel collègue de prendre n'importe quel compte. Le chat
+// n'envoie plus aucun e-mail ; un mot de passe oublié se contourne par « Se
+// connecter avec Keycloak » (mot de passe Keycloak perdu : l'informatique le
+// réinitialise). Les trois routes restent, en 410, pour les clients antérieurs
+// (app de bureau 1.6.30, anciens APK, PWA en cache) : leur écran affiche une
+// erreur au lieu de « e-mail envoyé » ou d'un code « valide ». Ces clients
+// affichent `error` tel quel : une phrase en français, plutôt qu'un code
+// illisible ; le code machine est dans `code`.
+const PASSWORD_RESET_REMOVED = {
+  error:
+    "« Mot de passe oublié » n'existe plus : connectez-vous avec Keycloak ou contactez l'administrateur du chat.",
+  code: "password_reset_removed",
+};
+function passwordResetRemoved(_req: Request, res: Response) {
+  res.status(410).json(PASSWORD_RESET_REMOVED);
 }
+router.post("/forgot-password", passwordResetRemoved);
+router.get("/password-reset/:token", passwordResetRemoved);
+router.post("/reset-password", passwordResetRemoved);
 
 router.post("/dnd", requireAuth, async (req, res) => {
   const { minutes } = req.body || {};
@@ -515,10 +440,19 @@ function requireOwner(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+// Adresse du web app (APP_URL) : le lien d'invitation l'ouvre sur l'inscription
+// (?invite=<code>). Sans APP_URL, pas de lien : le code seul.
+const APP_URL = (process.env.APP_URL || "").replace(/\/$/, "");
+function inviteLink(token: string): string | null {
+  return APP_URL ? `${APP_URL}/?invite=${encodeURIComponent(token)}` : null;
+}
+
 const inviteSchema = z.object({ email: z.string().email() });
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-// Admin-only: create an invitation for an email and send it (link + code).
+// Admin-only: create an invitation for an email. Never e-mailed (shared company
+// mailbox: whoever reads it first would register under that address): the
+// response carries the link and the code, the admin hands them over in person.
 // Connexion par mot de passe coupée (Keycloak seul) : refusé, l'invitation ne
 // mènerait qu'à une inscription par mot de passe elle-même refusée ; les
 // comptes viennent alors de Keycloak (première connexion).
@@ -543,17 +477,7 @@ router.post("/invitations", requireAuth, requireAdmin, requirePasswordLogin, asy
     },
   });
 
-  let emailSent = false;
-  try {
-    ({ sent: emailSent } = await sendInvitationEmail({
-      to: email,
-      token,
-      inviterName: (req as typeof req & AdminExtras).adminUser.displayName,
-    }));
-  } catch (e) {
-    console.error("[invitations] email send failed:", e instanceof Error ? e.message : e);
-  }
-  res.json({ invitation: serializeInvitation(inv), token, link: inviteLink(token), emailSent });
+  res.json({ invitation: serializeInvitation(inv), token, link: inviteLink(token) });
 });
 
 // Admin-only: list invitations.

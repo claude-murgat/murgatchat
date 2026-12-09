@@ -7,15 +7,15 @@ import { BOT_USERNAME } from "./notify.ts";
 
 // Suppression DÉFINITIVE d'un compte (panneau d'admin, DELETE /auth/users/:id).
 // La base fait l'essentiel par cascade : memberships, messages (avec leurs pièces
-// jointes et réactions), réactions, jetons push, réinitialisations de mot de
-// passe. Ce module traite ce que la cascade ferait MAL :
+// jointes et réactions), réactions, jetons push. Ce module traite ce que la
+// cascade ferait MAL :
 //   - les réponses des AUTRES à ses messages : la cascade `parentId` les
 //     emporterait — elles sont détachées (perdent la citation, pas leur contenu) ;
 //   - ses conversations à deux (DM, conversation avec un expert Claude) : réduit
 //     au survivant, un DM s'afficherait chez lui comme « Mes notes » (voir
 //     serializeChannel) en doublon de ses vraies notes — supprimées en entier ;
 //   - ses invitations (cascade `invitedBy`) : rattachées à l'admin qui supprime,
-//     pour que les liens déjà envoyés par e-mail restent valides ;
+//     pour que les liens d'invitation déjà remis restent valides ;
 //   - les salons dont il était le dernier admin du salon : le plus ancien membre
 //     actif restant le devient (ensureSalonAdmin) ;
 //   - les fichiers chiffrés sur disque : la cascade n'efface que les lignes.

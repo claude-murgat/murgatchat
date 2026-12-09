@@ -7,9 +7,9 @@
 //   - web/PWA : la page part chez Keycloak et revient sur elle-même avec
 //     `sso_login` + `sso_code` (ou `sso_error`) dans l'adresse ; le secret
 //     attend dans localStorage (clé chat_sso_pending:<loginId>), pour qu'un
-//     retour arrivé dans un AUTRE onglet (lien « mot de passe oublié » ou de
-//     vérification d'adresse de Keycloak ouvert depuis la messagerie) aboutisse
-//     aussi : même origine que le jeton du chat, rien de plus exposé ;
+//     retour arrivé dans un AUTRE onglet (étape de Keycloak ouverte dans un
+//     nouvel onglet) aboutisse aussi : même origine que le jeton du chat, rien
+//     de plus exposé ;
 //   - app de bureau (Tauri) : le navigateur du système fait la connexion (puis
 //     la confirme sur une page du serveur : « Connecter l'application Chat de
 //     bureau en tant que … ? ») et revient sur un mini serveur local

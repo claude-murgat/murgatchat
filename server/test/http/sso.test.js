@@ -1042,16 +1042,13 @@ describe("Password login switch", () => {
       .send({ email: "n@t.test", username: "nnn", displayName: "N", password: "secret12" });
     expect(register.status).toBe(403);
     expect(register.body).toEqual(refused);
+    // « Mot de passe oublié » n'existe plus : 410, coupure ou pas.
     const forgot = await request(app)
       .post("/auth/forgot-password")
       .send({ emailOrUsername: "pw@charlesmurgat.test" });
-    expect(forgot.status).toBe(403);
-    expect(forgot.body).toEqual(refused);
-    const reset = await request(app)
-      .post("/auth/reset-password")
-      .send({ token: "whatever-token", password: "secret34" });
-    expect(reset.status).toBe(403);
-    expect(reset.body).toEqual(refused);
+    expect(forgot.status).toBe(410);
+    expect(forgot.body.code).toBe("password_reset_removed");
+    expect(forgot.body.error).toMatch(/^« Mot de passe oublié » n'existe plus/);
     const pw = await authed(app, member.token)
       .patch("/auth/me")
       .send({ currentPassword: "secret12", newPassword: "secret34" });
@@ -1120,6 +1117,9 @@ describe("Password login switch", () => {
       .post("/auth/invitations")
       .send({ email: "Xavier@CharlesMurgat.test" });
     expect(inv.status).toBe(200);
+    // Jamais envoyée par e-mail : lien et code seulement.
+    expect(inv.body).not.toHaveProperty("emailSent");
+    expect(inv.body.link).toContain(inv.body.token);
     idp.setUsers([kcUser("xavier")]);
     expect((await ssoLogin("xavier")).ex.status).toBe(200);
     const list = await authed(app, admin.token).get("/auth/invitations");
@@ -1178,14 +1178,12 @@ describe("Login tracking and account fields", () => {
     const me = await authed(app, login.body.token).get("/auth/me");
     expect(me.body.user).toMatchObject({ lastLoginMethod: "keycloak", ssoLinked: true, hasPassword: true });
 
-    // Réinitialisation du mot de passe = connexion par mot de passe.
-    await request(app).post("/auth/forgot-password").send({ emailOrUsername: "tom" });
-    const pr = await prisma.passwordReset.findFirst({ where: { userId: reg.user.id } });
-    const reset = await request(app)
-      .post("/auth/reset-password")
-      .send({ token: pr.token, password: "secret56" });
-    expect(reset.status).toBe(200);
-    expect(reset.body.user.lastLoginMethod).toBe("password");
+    // Retour au mot de passe : la méthode suit la dernière connexion.
+    const again = await request(app)
+      .post("/auth/login")
+      .send({ emailOrUsername: "tom", password: "secret12" });
+    expect(again.status).toBe(200);
+    expect(again.body.user.lastLoginMethod).toBe("password");
 
     // Liste d'admin : mêmes champs ; jamais keycloakSub ni empreinte.
     const users = await authed(app, reg.token).get("/auth/users");

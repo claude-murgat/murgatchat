@@ -280,20 +280,6 @@ export const api = {
   me: () => request("/auth/me"),
   version: () => request("/version", { auth: false }),
   updateProfile: (body: unknown) => request("/auth/me", { method: "PATCH", body }),
-  forgotPassword: (emailOrUsername: string) =>
-    request("/auth/forgot-password", {
-      method: "POST",
-      body: { emailOrUsername },
-      auth: false,
-    }),
-  getPasswordReset: (token: string) =>
-    request(`/auth/password-reset/${encodeURIComponent(token)}`, { auth: false }),
-  resetPassword: (token: string, password: string) =>
-    request("/auth/reset-password", {
-      method: "POST",
-      body: { token, password },
-      auth: false,
-    }),
   listAdminUsers: ({ page = 1, pageSize = 50, q = "" } = {}) => {
     const params = new URLSearchParams();
     if (page > 1) params.set("page", String(page));
