@@ -483,10 +483,13 @@ export default function LoginScreen() {
                     <Text style={styles.link}>J'ai une invitation — s'inscrire</Text>
                   </TouchableOpacity>
                   {/* Plus de réinitialisation par e-mail (boîte mail commune) :
-                      le recours est Keycloak, ou l'administrateur sans Keycloak. */}
+                      le recours est Keycloak (sans compte Keycloak : l'informatique
+                      le crée), ou l'administrateur sans Keycloak (mot de passe
+                      temporaire, server/scripts/set-password.js). */}
                   <Text style={styles.passwordHint}>
                     {sso.enabled
-                      ? "Mot de passe oublié ? Connectez-vous avec Keycloak."
+                      ? "Mot de passe oublié ? Connectez-vous avec Keycloak.\n" +
+                        "Pas de compte Keycloak ? Demandez-le à l'informatique."
                       : "Mot de passe oublié ? Contactez l'administrateur du chat."}
                   </Text>
                 </>

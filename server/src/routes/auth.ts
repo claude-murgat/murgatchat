@@ -254,9 +254,16 @@ router.patch("/me", requireAuth, async (req, res) => {
 // connecter avec Keycloak » (mot de passe Keycloak perdu : l'informatique le
 // réinitialise). Les trois routes restent, en 410, pour les clients antérieurs
 // (app de bureau 1.6.30, anciens APK, PWA en cache) : leur écran affiche une
-// erreur au lieu de « e-mail envoyé » ou d'un code « valide ».
+// erreur au lieu de « e-mail envoyé » ou d'un code « valide ». Ces clients
+// affichent `error` tel quel : une phrase en français, plutôt qu'un code
+// illisible ; le code machine est dans `code`.
+const PASSWORD_RESET_REMOVED = {
+  error:
+    "« Mot de passe oublié » n'existe plus : connectez-vous avec Keycloak ou contactez l'administrateur du chat.",
+  code: "password_reset_removed",
+};
 function passwordResetRemoved(_req: Request, res: Response) {
-  res.status(410).json({ error: "password_reset_removed" });
+  res.status(410).json(PASSWORD_RESET_REMOVED);
 }
 router.post("/forgot-password", passwordResetRemoved);
 router.get("/password-reset/:token", passwordResetRemoved);

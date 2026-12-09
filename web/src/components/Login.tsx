@@ -548,15 +548,22 @@ export default function Login({
                       </button>
                     )}
                     {/* Plus de réinitialisation par e-mail (boîte mail commune) :
-                        le recours est Keycloak, ou l'administrateur sans Keycloak.
-                        Rien à rappeler sur un serveur encore sans compte. */}
-                    {!needsBootstrap && (
-                      <p className="pt-1 text-xs text-slate-500 text-center">
-                        {sso.enabled
-                          ? "Mot de passe oublié ? Connectez-vous avec Keycloak."
-                          : "Mot de passe oublié ? Contactez l'administrateur du chat."}
-                      </p>
-                    )}
+                        le recours est Keycloak (sans compte Keycloak : l'informatique
+                        le crée), ou l'administrateur sans Keycloak (mot de passe
+                        temporaire, server/scripts/set-password.js). Rien à rappeler
+                        sur un serveur encore sans compte. */}
+                    {!needsBootstrap &&
+                      (sso.enabled ? (
+                        <p className="pt-1 text-xs text-slate-500 text-center">
+                          Mot de passe oublié ? Connectez-vous avec Keycloak.
+                          <br />
+                          Pas de compte Keycloak ? Demandez-le à l'informatique.
+                        </p>
+                      ) : (
+                        <p className="pt-1 text-xs text-slate-500 text-center">
+                          Mot de passe oublié ? Contactez l'administrateur du chat.
+                        </p>
+                      ))}
                   </>
                 )}
                 {mode === "register" && (

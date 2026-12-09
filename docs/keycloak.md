@@ -36,8 +36,8 @@ il a des clients natifs (app de bureau, APK Android).
    le chat vers la page Keycloak, qui renvoie aussitôt quand sa session est ouverte ; plus
    de 10 minutes passées chez Keycloak) ramène dans le chat plutôt que sur une page
    d'erreur. Le retour peut arriver dans un autre onglet du même navigateur (étape de
-   Keycloak ouverte dans un nouvel onglet) : la connexion y aboutit. Dans un autre navigateur, l'écran de connexion demande de
-   recommencer.
+   Keycloak ouverte dans un nouvel onglet) : la connexion y aboutit. Dans un autre
+   navigateur, l'écran de connexion demande de recommencer.
 4. Seul ce client, qui détient le secret, peut échanger le code contre la session
    habituelle du chat (`POST /auth/sso/exchange`). Sur le TSE, une autre session qui
    intercepterait le code d'une connexion lancée par quelqu'un d'autre ne peut donc rien
@@ -155,16 +155,34 @@ Puis :
   l'app fumee-noel) suffit aussi.
 - Côté comptes : l'adresse e-mail doit être **vérifiée** (*Email verified* ON). Une
   adresse non vérifiée ne relie ni ne crée de compte du chat (sauf
-  `KEYCLOAK_TRUST_UNVERIFIED_EMAIL=1`, déconseillé).
+  `KEYCLOAK_TRUST_UNVERIFIED_EMAIL=1`, déconseillé). Le chat relie un compte du chat pas
+  encore relié au compte Keycloak qui présente **la même adresse vérifiée** : *Email
+  verified* est donc coché **à la main par un admin Keycloak**, après avoir vérifié avec
+  la personne que l'adresse est bien la sienne, jamais par un e-mail de vérification
+  (point suivant).
 - **Aucun lien d'accès par e-mail** : toutes les adresses @charlesmurgat.com arrivent dans
   une boîte mail commune, lisible par tout le personnel, donc un e-mail qui donne accès à un
   compte le livre à n'importe quel collègue. Le chat n'en envoie aucun (plus de « Mot de
   passe oublié », invitations remises en main propre) ; côté Keycloak, un admin donne un
   mot de passe temporaire **de vive voix** (*Credentials* → *Reset password*, *Temporary*
-  ON) et n'utilise jamais « Send email » / « Execute actions » (même raison pour l'option
-  *Forgot password* du royaume, *Realm settings* → *Login*, à laisser désactivée). Mot de
-  passe du chat oublié : « Se connecter avec Keycloak » ; mot de passe Keycloak oublié :
-  l'informatique le réinitialise dans la console.
+  ON) et n'utilise jamais « Send email » / « Execute actions ». Même raison pour les
+  réglages du royaume :
+  - *Realm settings* → *Login* : *User registration* **OFF** (sinon n'importe qui crée un
+    compte Keycloak sous l'adresse d'un autre), *Forgot password* **OFF**, *Verify email*
+    **OFF** (le lien de vérification arriverait dans la boîte commune : qui le lit fait
+    passer pour vérifiée l'adresse d'un autre) ;
+  - *Realm settings* → *User profile* → attribut `email` → *Permissions* : modifiable par
+    l'admin seulement (*User* décoché dans *Who can edit*), pour que personne ne mette
+    l'adresse d'un autre sur son propre compte depuis la console de compte Keycloak.
+
+  Sans cela, un collègue pourrait obtenir une adresse « vérifiée » qui n'est pas la sienne
+  et, par « Se connecter avec Keycloak », entrer dans le compte du chat de cette personne
+  tant qu'il n'est pas encore relié à Keycloak. Mot de passe du chat oublié : « Se
+  connecter avec Keycloak » (pas de compte Keycloak : l'informatique en crée un, même
+  adresse) ; mot de passe Keycloak oublié : l'informatique le réinitialise dans la console.
+  Serveur sans Keycloak : l'administrateur du serveur donne un mot de passe temporaire du
+  chat, de vive voix (`scripts/set-password.js`, voir le
+  [README](../README.md#auth--sécurité)).
 
 ## 2. Variables du serveur (.env de prod)
 
@@ -213,14 +231,17 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
 
 1. **Déployer avec le mot de passe actif** (réglage par défaut). L'écran de connexion
    propose « Se connecter avec Keycloak » au-dessus du formulaire habituel, et sous le
-   formulaire « Mot de passe oublié ? Connectez-vous avec Keycloak. ». Qui se connecte
+   formulaire « Mot de passe oublié ? Connectez-vous avec Keycloak. Pas de compte
+   Keycloak ? Demandez-le à l'informatique. ». Qui se connecte
    encore par mot de passe voit le bandeau « Le chat passe à la connexion Keycloak » et son
    bouton « Relier mon compte Keycloak ».
 2. **Suivre l'onglet « Keycloak »** du panneau d'administration (admins du chat) : chaque
    compte du chat face à l'annuaire Keycloak.
    - *Relié* : rien à faire.
    - *Dans Keycloak, pas encore relié* : sera relié à sa première connexion Keycloak.
-   - *E-mail non vérifié* : faire vérifier l'adresse dans Keycloak.
+   - *E-mail non vérifié* : un admin Keycloak coche *Email verified* après avoir vérifié
+     l'adresse avec la personne, sans e-mail de vérification (boîte mail commune, voir
+     [la fiche](#1-fiche-pour-ladministrateur-keycloak)).
    - *Désactivé dans Keycloak* : à réactiver chez Keycloak, ou à désactiver dans le chat.
    - *Absent de Keycloak* : aucun compte Keycloak avec cette adresse — souvent une
      personne qui a un compte Keycloak sous **une autre adresse** (voir [Adresse
@@ -237,7 +258,9 @@ curl https://serveur-chat.charlesmurgat.com/auth/sso/config
 3. **Envoyer les absents à l'informatique** : « Exporter les absents (CSV) » (séparateur
    `;`, ouvrable dans Excel ; seulement les comptes actifs, un compte désactivé dans le chat
    n'est pas à recréer) ; l'informatique crée les comptes, avec la même adresse e-mail que
-   dans le chat pour que l'historique suive. Une personne qui a déjà un compte Keycloak sous
+   dans le chat pour que l'historique suive, *Email verified* coché à la main et un mot de
+   passe temporaire donné de vive voix (jamais d'e-mail, voir
+   [la fiche](#1-fiche-pour-ladministrateur-keycloak)). Une personne qui a déjà un compte Keycloak sous
    une autre adresse : pas de second compte, aligner l'adresse du chat ([Adresse
    différente](#adresse-différente-entre-le-chat-et-keycloak)).
 4. **Mettre à jour les clients** : les anciennes versions de l'app de bureau et de l'APK

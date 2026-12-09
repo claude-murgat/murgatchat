@@ -69,6 +69,7 @@ async function inviteViaModal(page, adminTag, email) {
   await page.getByRole("button", { name: "Inviter" }).click();
   await expect(page.getByText(`Invitation créée pour ${email} — valable 7 jours.`)).toBeVisible();
   await expect(page.getByText("Le chat n'envoie pas d'e-mail")).toBeVisible();
+  await expect(page.getByText("donnez vous-même ce lien ou ce code à la personne")).toBeVisible();
   await expect(page.getByText(/E-mail envoyé|SMTP/)).toHaveCount(0);
   const code = (await page.locator("span.font-mono").first().innerText()).trim();
   expect(code.length).toBeGreaterThan(10);
@@ -123,6 +124,31 @@ async function createPrivateChannel(page, name) {
 
 const messageRow = (page, text) =>
   page.locator("div.group").filter({ hasText: text }).last();
+
+// Serveur sans APP_URL : pas de lien, le code seul. L'avertissement parle alors
+// du code, pas d'un lien qui n'existe pas.
+test("invitation sans adresse du web app : le code seul, et l'avertissement le dit", async ({
+  page,
+}) => {
+  const adminTag = await bootstrapAdmin(page);
+  await page.route("**/auth/invitations", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), link: null } });
+  });
+  await page.getByRole("button", { name: new RegExp(`Admin ${adminTag}`) }).click();
+  await page.getByRole("button", { name: "Inviter un utilisateur" }).click();
+  const email = `sanslien_${Date.now().toString(36)}@e2e.local`;
+  await page.getByPlaceholder("email@exemple.fr").fill(email);
+  await page.getByRole("button", { name: "Inviter" }).click();
+  await expect(page.getByText(`Invitation créée pour ${email} — valable 7 jours.`)).toBeVisible();
+  await expect(page.getByText("donnez vous-même ce code à la personne")).toBeVisible();
+  await expect(page.getByText("Ne le transférez pas par e-mail")).toBeVisible();
+  await expect(page.getByText(/ce lien/)).toHaveCount(0);
+  await expect(page.getByText(/Pas de lien/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copier le lien" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copier le code" })).toBeVisible();
+});
 
 test("invitation registration + full web journey", async ({ page, browser }) => {
   page.on("dialog", (d) => d.accept());

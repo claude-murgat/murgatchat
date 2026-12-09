@@ -7,7 +7,7 @@ organisée en quatre couches de test, par ordre de valeur (plus des garde-fous
 
 | Couche | Outil | Ce qu'elle protège | Vérifiée |
 | --- | --- | --- | --- |
-| **Backend** (priorité 1) | Vitest + supertest + socket.io-client | API HTTP, temps réel Socket.IO, crypto, DnD, gating push, invitations (jamais par e-mail) + « Mot de passe oublié » supprimé + profil + propriétaire/panel admin — **la source de vérité** pour web/desktop/mobile | ✅ 444 tests |
+| **Backend** (priorité 1) | Vitest + supertest + socket.io-client | API HTTP, temps réel Socket.IO, crypto, DnD, gating push, invitations (jamais par e-mail) + « Mot de passe oublié » supprimé + profil + propriétaire/panel admin — **la source de vérité** pour web/desktop/mobile | ✅ 449 tests |
 | **E2E Web** (priorité 2) | Playwright | Câblage de l'UI web (auth, envoi, édition, suppression, threads, persistance) | ✅ parcours vert |
 | **Mobile** (priorité 3) | `expo export` + smoke APK | Le bundle RN se compile ; l'app se lance | Documentée |
 | **Charge** (k6) | k6 (HTTP + Socket.IO) | Tenue à 150 utilisateurs simultanés (REST + temps réel) | ✅ script validé (smoke) |
@@ -67,8 +67,15 @@ npm test -- test/http/auth.test.js   # un fichier
   login/me/dnd/dnd-schedule/push-token), **invitations** (admin invite → lien + code dans
   la réponse, rien envoyé par e-mail → register via token ; non-admin refusé ;
   mismatch/expiré/utilisé), **password-reset-removed** (« Mot de passe oublié » supprimé :
-  les trois anciennes routes répondent `410 password_reset_removed` sans rien changer au
-  compte, plus de modèle ni de table `PasswordReset`), **profile** (`PATCH /auth/me` :
+  les trois anciennes routes répondent `410` avec une phrase en français dans `error`, que
+  les anciens clients affichent telle quelle, et `code: "password_reset_removed"`, sans
+  rien changer au compte ; plus de modèle ni de table `PasswordReset` ; la migration
+  `20261209100000_drop_password_reset` fait expirer les invitations encore en attente,
+  envoyées par e-mail avant la mise à jour — ni les acceptées ni les déjà expirées —, et
+  l'invitation refaite marche), **temp-password** (mot de passe temporaire posé par
+  l'administrateur du serveur, `scripts/set-password.js` : par e-mail ou identifiant,
+  l'ancien mot de passe ne marche plus, compte introuvable ou désactivé refusé sans rien
+  changer, la commande documentée affiche un mot de passe qui marche), **profile** (`PATCH /auth/me` :
   displayName + changement mdp avec ou sans mot de passe actuel, rejet 401/403/400),
   **admin-panel** (rôles bootstrap = owner+admin ;
   `GET /auth/users` admin-only ; `PATCH /auth/users/:id` avec permissions par champ : owner
@@ -159,7 +166,8 @@ npm test -- test/http/auth.test.js   # un fichier
 ## 2. E2E Web (Playwright)
 
 Parcours complet dans un vrai navigateur : invitation par l'admin (lien et code affichés
-avec « Le chat n'envoie pas d'e-mail », copie du code) → inscription → création d'un salon privé
+avec « Le chat n'envoie pas d'e-mail », copie du code ; serveur sans `APP_URL` simulé : le
+code seul, et l'avertissement parle du code, pas d'un lien) → inscription → création d'un salon privé
 (pour ne pas polluer « Général ») → envoi / édition / suppression d'un message →
 réponse dans un fil → persistance après rechargement → déconnexion.
 `salons-manage.spec.js` : création d'un salon par le « + » en trois étapes avec ajout d'une
@@ -228,7 +236,8 @@ message ; connexion par mot de passe coupée depuis l'administration (confirmati
 invitations refusées et expliquées, plus de changement de mot de passe, écran réduit au
 bouton Keycloak avec « Pas de compte Keycloak ? », ancien lien d'invitation expliqué,
 `403` côté API) ; plus de « Mot de passe oublié » (le recours est écrit sous le formulaire :
-Keycloak, ou l'administrateur quand la configuration Keycloak est illisible ; un ancien lien
+Keycloak et, sans compte Keycloak, l'informatique ; l'administrateur quand la configuration
+Keycloak est illisible ; un ancien lien
 `/?reset=…` ouvre l'écran de connexion habituel, d'où la connexion marche) ; app de bureau
 avec un faux `__TAURI_INTERNALS__` (« Annuler » ferme la
 page de retour locale de son port, un retour d'une autre connexion est refusé, page de

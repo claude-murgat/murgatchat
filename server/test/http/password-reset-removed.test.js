@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
+import { readFileSync } from "node:fs";
 import { createServer } from "../../src/index.ts";
 import { registerUser } from "../helpers/api.js";
 import { prisma } from "../helpers/db.js";
@@ -21,10 +22,16 @@ afterAll(() => {
   io.close();
 });
 
-const removed = { error: "password_reset_removed" };
+// `error` est affiché tel quel par les anciens clients (web : en rouge sous le
+// formulaire ; Android : alerte « Erreur ») : une phrase en français, pas un code.
+const removed = {
+  error:
+    "« Mot de passe oublié » n'existe plus : connectez-vous avec Keycloak ou contactez l'administrateur du chat.",
+  code: "password_reset_removed",
+};
 
 describe("password reset removed", () => {
-  it("the three old routes answer 410 password_reset_removed, and change nothing", async () => {
+  it("the three old routes answer 410 with a French message (code password_reset_removed), and change nothing", async () => {
     await registerUser(app); // bootstrap admin
     const user = await registerUser(app, { username: "lea", password: "secret12" });
     const before = await prisma.user.findUnique({ where: { id: user.user.id } });
@@ -59,6 +66,67 @@ describe("password reset removed", () => {
     expect(login.status).toBe(200);
     const hijack = await request(app).post("/auth/login").send({ emailOrUsername: "lea", password: "hijack99" });
     expect(hijack.status).toBe(401);
+  });
+
+  // Invitations en attente au moment de la mise à jour : envoyées par e-mail
+  // (boîte commune) avant cette version, elles expirent dans la migration.
+  // La base de test est créée sans historique de migrations : on rejoue ici les
+  // UPDATE de la migration (son DROP TABLE a déjà eu lieu).
+  it("the migration expires invitations still pending (e-mailed before the upgrade), and only those", async () => {
+    const admin = await registerUser(app);
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const invite = (email, data) =>
+      prisma.invitation.create({ data: { email, token: `tok-${email}`, invitedBy: admin.user.id, ...data } });
+    const pending = await invite("pending@test.local", { expiresAt: new Date(now + 6 * day) });
+    const accepted = await invite("accepted@test.local", {
+      expiresAt: new Date(now + 6 * day),
+      acceptedAt: new Date(now - day),
+    });
+    const expired = await invite("expired@test.local", { expiresAt: new Date(now - 2 * day) });
+
+    const sql = readFileSync(
+      new URL("../../prisma/migrations/20261209100000_drop_password_reset/migration.sql", import.meta.url),
+      "utf8"
+    ).replace(/--.*$/gm, "");
+    const updates = sql
+      .split(";")
+      .map((stmt) => stmt.trim())
+      .filter((stmt) => /^UPDATE\b/i.test(stmt));
+    expect(updates).toHaveLength(1);
+    for (const stmt of updates) await prisma.$executeRawUnsafe(stmt);
+
+    // L'ancien lien ne mène plus à rien : « Expirée », inscription refusée.
+    const check = await request(app).get(`/auth/invitations/${pending.token}`);
+    expect(check.body).toMatchObject({ email: "pending@test.local", valid: false, expired: true });
+    const reg = await request(app).post("/auth/register").send({
+      token: pending.token,
+      email: "pending@test.local",
+      username: "imposteur",
+      displayName: "Imposteur",
+      password: "hijack99",
+    });
+    expect(reg.status).toBe(403);
+    expect(reg.body).toEqual({ error: "invitation_expired" });
+    const list = await request(app)
+      .get("/auth/invitations")
+      .set("Authorization", `Bearer ${admin.token}`);
+    expect(list.body.invitations.find((i) => i.id === pending.id).pending).toBe(false);
+
+    const row = (inv) => prisma.invitation.findUnique({ where: { id: inv.id } });
+    expect((await row(pending)).expiresAt.getTime()).toBeLessThanOrEqual(Date.now());
+    // Acceptée ou déjà expirée : inchangée.
+    expect((await row(accepted)).expiresAt).toEqual(accepted.expiresAt);
+    expect((await row(expired)).expiresAt).toEqual(expired.expiresAt);
+    expect(await prisma.user.findUnique({ where: { username: "imposteur" } })).toBeNull();
+
+    // L'admin refait l'invitation : le nouveau code, remis en main propre, marche.
+    const again = await request(app)
+      .post("/auth/invitations")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({ email: "pending@test.local" });
+    expect(again.status).toBe(200);
+    expect((await request(app).get(`/auth/invitations/${again.body.token}`)).body.valid).toBe(true);
   });
 
   it("has no PasswordReset model nor table any more", async () => {

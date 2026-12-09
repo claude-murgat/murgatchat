@@ -1047,7 +1047,8 @@ describe("Password login switch", () => {
       .post("/auth/forgot-password")
       .send({ emailOrUsername: "pw@charlesmurgat.test" });
     expect(forgot.status).toBe(410);
-    expect(forgot.body).toEqual({ error: "password_reset_removed" });
+    expect(forgot.body.code).toBe("password_reset_removed");
+    expect(forgot.body.error).toMatch(/^« Mot de passe oublié » n'existe plus/);
     const pw = await authed(app, member.token)
       .patch("/auth/me")
       .send({ currentPassword: "secret12", newPassword: "secret34" });

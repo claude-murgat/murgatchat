@@ -2454,27 +2454,37 @@ e-mail. Cible : 1.6.31 (montée de version à part).
 
 208. **Plus de « Mot de passe oublié »** — serveur : `POST /auth/forgot-password`,
      `GET /auth/password-reset/:token` et `POST /auth/reset-password` répondent toujours
-     `410 { error: "password_reset_removed" }` (connexion par mot de passe coupée ou non)
-     et ne touchent plus à rien ; table `PasswordReset` supprimée (migration
+     `410` (connexion par mot de passe coupée ou non), `error` en français (« « Mot de passe
+     oublié » n'existe plus : connectez-vous avec Keycloak ou contactez l'administrateur du
+     chat. ») et `code: "password_reset_removed"`, et ne touchent plus à rien ; table `PasswordReset` supprimée (migration
      `20261209100000_drop_password_reset`, jetons en attente compris). Web, PWA, app de
      bureau et appli Android : plus de lien « Mot de passe oublié ? » ni d'écrans de
      demande et de nouveau mot de passe ; sous le formulaire, « Mot de passe oublié ?
-     Connectez-vous avec Keycloak. » (ou « … Contactez l'administrateur du chat. » sans
-     Keycloak) ; un ancien lien `/?reset=…` ouvre l'écran de connexion habituel. Recours :
-     « Se connecter avec Keycloak » ; mot de passe Keycloak perdu : l'informatique le
-     réinitialise dans la console Keycloak, de vive voix, jamais par e-mail
-     ([docs/keycloak.md](docs/keycloak.md)). Anciens clients (app de bureau 1.6.30 dont le
-     TSE, anciens APK, PWA en cache) : « Envoyer le lien » affiche l'erreur
-     `password_reset_removed` (en rouge sous le formulaire sur le web et l'app de bureau,
-     alerte « Erreur » sur Android) au lieu de « un e-mail vient d'être envoyé » ; un code
-     saisi dans « J'ai déjà un code » n'est jamais validé (« Impossible de vérifier —
-     vérifiez l'adresse du serveur. », bouton grisé).
+     Connectez-vous avec Keycloak. Pas de compte Keycloak ? Demandez-le à l'informatique. »
+     (ou « Mot de passe oublié ? Contactez l'administrateur du chat. » sans Keycloak) ; un
+     ancien lien `/?reset=…` ouvre l'écran de connexion habituel. Recours : « Se connecter
+     avec Keycloak » ; mot de passe Keycloak perdu : l'informatique le réinitialise dans la
+     console Keycloak, de vive voix, jamais par e-mail ([docs/keycloak.md](docs/keycloak.md),
+     qui demande aussi *User registration*, *Verify email* et *Forgot password* coupés dans
+     le royaume, l'adresse e-mail modifiable par un admin seulement et *Email verified*
+     coché à la main : sinon un collègue ferait passer pour vérifiée l'adresse d'un autre et
+     serait relié à son compte du chat). Sans Keycloak : l'administrateur du serveur pose un
+     mot de passe temporaire, donné de vive voix (`docker compose exec server node
+     scripts/set-password.js <e-mail ou identifiant>`, README « Auth & sécurité »). Anciens
+     clients (app de bureau 1.6.30 dont le TSE, anciens APK, PWA en cache) : « Envoyer le
+     lien » affiche la phrase de `error` (en rouge sous le formulaire sur le web et l'app de
+     bureau, alerte « Erreur » sur Android) au lieu de « un e-mail vient d'être envoyé » ;
+     un code saisi dans « J'ai déjà un code » n'est jamais validé (« Impossible de vérifier
+     — vérifiez l'adresse du serveur. », bouton grisé).
 209. **Invitations jamais envoyées par e-mail** — `POST /auth/invitations` crée toujours
      l'invitation (7 jours) et renvoie `{ invitation, token, link }`, sans `emailSent` ;
      l'inscription avec le code est inchangée. « Inviter un utilisateur » (web, bureau,
      Android) affiche le lien et le code avec « Copier le lien » / « Copier le code » et dit
      que rien n'a été envoyé : l'admin les donne lui-même à la personne (en main propre, par
-     SMS…), sans les transférer par e-mail.
+     SMS…), sans les transférer par e-mail (sans `APP_URL`, pas de lien : l'avertissement
+     parle du code seul). Les invitations encore en attente à la mise à jour, elles, ont été
+     envoyées par e-mail (boîte commune) : la migration `20261209100000_drop_password_reset`
+     les fait expirer (« Expirée » dans la liste, inscription refusée).
 210. **Plus d'envoi d'e-mail du tout** — `server/src/mail.ts` et `nodemailer` (+ ses types)
      retirés ; `docker-compose.yml` sans `SMTP_*` / `MAIL_FROM` ni service Mailpit
      (`mail`) ; tests serveur sans Mailpit ; `.env.example`, README, TESTING et
@@ -2482,10 +2492,20 @@ e-mail. Cible : 1.6.31 (montée de version à part).
      donné de vive voix, jamais « Send email » / « Execute actions »). Au déploiement :
      `docker compose up -d --remove-orphans` retire l'ancien conteneur Mailpit (ports
      1025 / 8025) ; les variables `SMTP_*` / `MAIL_FROM` du `.env` de prod sont ignorées et
-     peuvent être retirées. Tests : `server/test/http/password-reset-removed.test.js`
-     (routes en 410, compte inchangé, plus de table), invitations et `sso.test.js` mis à
-     jour ; e2e `sso.spec.js` (indice sous le formulaire, ancien lien `?reset=`) et
-     `journey.spec.js` (invitation : lien, code, « pas d'e-mail », copie).
+     peuvent être retirées. **Au déploiement de la 1.6.31** : (1) vérifier d'abord que
+     Keycloak est bien actif en prod (`curl …/auth/sso/config` → `"enabled":true`, donc
+     `KEYCLOAK_CLIENT_SECRET` renseigné) — sinon tout le monde lit « Contactez
+     l'administrateur du chat » et le seul recours est `scripts/set-password.js` ; (2) les
+     admins refont les invitations encore utiles (expirées par la migration) et les
+     remettent en main propre ; (3) faire confirmer à chaque personne inscrite par
+     invitation qu'elle a bien créé elle-même son compte (`SELECT email, "acceptedAt" FROM
+     "Invitation" WHERE "acceptedAt" IS NOT NULL ORDER BY "acceptedAt" DESC;`). Tests :
+     `server/test/http/password-reset-removed.test.js` (routes en 410 avec phrase lisible,
+     compte inchangé, plus de table, invitations en attente expirées par la migration),
+     `temp-password.test.js` (mot de passe temporaire et commande documentée), invitations
+     et `sso.test.js` mis à jour ; e2e `sso.spec.js` (indice sous le formulaire, ancien lien
+     `?reset=`) et `journey.spec.js` (invitation : lien, code, « pas d'e-mail », copie ;
+     sans lien : l'avertissement parle du code).
 
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),

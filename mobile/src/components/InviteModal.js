@@ -101,10 +101,11 @@ export default function InviteModal({ visible, onClose }) {
               <Text style={styles.created}>
                 Invitation créée pour {result.email} — valable 7 jours.
               </Text>
+              {/* Sans APP_URL côté serveur, pas de lien : le code seul. */}
               <Text style={styles.noMail}>
-                Le chat n'envoie pas d'e-mail : donnez vous-même ce lien à la personne (en main
-                propre, par SMS…). Ne le transférez pas par e-mail : la boîte mail est commune à
-                tout le personnel.
+                {result.link
+                  ? "Le chat n'envoie pas d'e-mail : donnez vous-même ce lien ou ce code à la personne (en main propre, par SMS…). Ne les transférez pas par e-mail : la boîte mail est commune à tout le personnel."
+                  : "Le chat n'envoie pas d'e-mail : donnez vous-même ce code à la personne (en main propre, par SMS…). Ne le transférez pas par e-mail : la boîte mail est commune à tout le personnel."}
               </Text>
               {result.link ? (
                 <View style={styles.copyRow}>

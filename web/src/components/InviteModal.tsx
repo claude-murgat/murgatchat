@@ -167,11 +167,12 @@ export default function InviteModal({ passwordLogin = true, onClose }: InviteMod
                   Invitation créée pour {result.email} — valable 7 jours.
                 </div>
                 {/* Jamais d'e-mail : toutes les adresses de l'entreprise arrivent
-                    dans une boîte commune, lisible par tout le personnel. */}
+                    dans une boîte commune, lisible par tout le personnel. Sans
+                    APP_URL côté serveur, pas de lien : le code seul. */}
                 <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
-                  Le chat n'envoie pas d'e-mail : donnez vous-même ce lien à la personne (en
-                  main propre, par SMS…). Ne le transférez pas par e-mail : la boîte mail est
-                  commune à tout le personnel.
+                  {resultLink
+                    ? "Le chat n'envoie pas d'e-mail : donnez vous-même ce lien ou ce code à la personne (en main propre, par SMS…). Ne les transférez pas par e-mail : la boîte mail est commune à tout le personnel."
+                    : "Le chat n'envoie pas d'e-mail : donnez vous-même ce code à la personne (en main propre, par SMS…). Ne le transférez pas par e-mail : la boîte mail est commune à tout le personnel."}
                 </div>
                 {resultLink ? (
                   <div className="flex items-start gap-2">

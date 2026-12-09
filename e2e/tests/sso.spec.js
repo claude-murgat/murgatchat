@@ -376,6 +376,8 @@ test("plus de « Mot de passe oublié » : le recours est indiqué, un ancien li
   await expect(page.getByPlaceholder("email ou nom d'utilisateur")).toBeVisible();
   await expect(page.getByRole("button", { name: /mot de passe oublié/i })).toHaveCount(0);
   await expect(page.getByText("Mot de passe oublié ? Connectez-vous avec Keycloak.")).toBeVisible();
+  // Sans compte Keycloak, le recours ne mène nulle part : à qui le demander.
+  await expect(page.getByText("Pas de compte Keycloak ? Demandez-le à l'informatique.")).toBeVisible();
 
   // Ancien lien reçu par e-mail avant la suppression : rien de spécial, la
   // connexion habituelle (pas de champ de code, pas de « nouveau mot de passe »).
@@ -399,6 +401,7 @@ test("plus de « Mot de passe oublié » : le recours est indiqué, un ancien li
   await other.goto("/?reset=autre-ancien-code");
   await expect(other.getByPlaceholder("email ou nom d'utilisateur")).toBeVisible();
   await expect(other.getByText("Mot de passe oublié ? Contactez l'administrateur du chat.")).toBeVisible();
+  await expect(other.getByText(/Pas de compte Keycloak/)).toHaveCount(0);
   await expect(keycloakButton(other)).toHaveCount(0);
   await expect(other.getByRole("button", { name: /mot de passe oublié/i })).toHaveCount(0);
   await context.close();
