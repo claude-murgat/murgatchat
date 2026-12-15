@@ -13,7 +13,7 @@ import { z } from "zod";
 import { prisma } from "../db.ts";
 import { encryptBody } from "../crypto.ts";
 import { notifyMembers } from "../socket.ts";
-import { APP_EMAIL_DOMAIN, isTechnicalAccount } from "../notify.ts";
+import { APP_CHANNEL_KIND, APP_EMAIL_DOMAIN, isTechnicalAccount } from "../notify.ts";
 import { CHANNEL_INCLUDE, serializeChannel, serializeMessage, unhideConversation } from "./channels.ts";
 
 const router = Router();
@@ -170,6 +170,7 @@ async function trouverOuCreer(req: Request, appId: string, userId: string) {
   const candidates = await prisma.channel.findMany({
     where: {
       isDirect: true,
+      kind: APP_CHANNEL_KIND,
       AND: [{ memberships: { some: { userId: appId } } }, { memberships: { some: { userId } } }],
     },
     select: { id: true, _count: { select: { memberships: true } } },
@@ -177,7 +178,11 @@ async function trouverOuCreer(req: Request, appId: string, userId: string) {
   const existante = candidates.find((c) => c._count.memberships === 2);
   if (existante) return existante.id;
   const channel = await prisma.channel.create({
-    data: { isDirect: true, memberships: { create: [{ userId: appId }, { userId }] } },
+    data: {
+      isDirect: true,
+      kind: APP_CHANNEL_KIND, // lecture seule pour le salarié (socket.ts, réactions)
+      memberships: { create: [{ userId: appId }, { userId }] },
+    },
     include: CHANNEL_INCLUDE,
   });
   // Comme POST /channels/dm : la personne la voit arriver sur tous ses appareils.

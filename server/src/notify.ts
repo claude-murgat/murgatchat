@@ -23,6 +23,12 @@ export const BOT_USERNAME = "claude";
 // se connectent jamais et n'apparaissent dans aucune liste de personnes.
 export const APP_EMAIL_DOMAIN = "apps.murgatchat.local";
 
+// Conversation d'une petite app avec un salarié (Channel.kind) : directe, figée à
+// {compte de l'app, salarié}, et en lecture seule pour le salarié. L'app ne lit
+// rien de ce qu'on y écrirait : un « ok, c'est validé » tapé là ne validerait
+// rien. Ni message, ni réaction, ni réponse — on agit en ouvrant le lien.
+export const APP_CHANNEL_KIND = "app";
+
 /** Compte technique : le bot « Claude » ou le compte d'une petite app. */
 export function isTechnicalAccount(u: { username: string; email: string }) {
   return u.username === BOT_USERNAME || u.email.endsWith(`@${APP_EMAIL_DOMAIN}`);

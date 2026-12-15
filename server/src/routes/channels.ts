@@ -15,7 +15,13 @@ import { requireAuth } from "../auth.ts";
 import { publicUser } from "./auth.ts";
 import { encryptBody, decryptBody } from "../crypto.ts";
 import { safeUnlink } from "../storage.ts";
-import { APP_EMAIL_DOMAIN, BOT_USERNAME, personWhere, supportChannelName } from "../notify.ts";
+import {
+  APP_CHANNEL_KIND,
+  APP_EMAIL_DOMAIN,
+  BOT_USERNAME,
+  personWhere,
+  supportChannelName,
+} from "../notify.ts";
 import { POLL_INCLUDE, serializePoll, type PollWithRelations } from "../polls.ts";
 
 // Formes « hydratées » renvoyées par nos requêtes Prisma. Les relations sont
@@ -578,7 +584,9 @@ router.post("/dm", requireAuth, async (req, res) => {
 
   if (ids.length) {
     const found = await prisma.user.findMany({
-      where: { id: { in: ids } },
+      // Pas de conversation ordinaire avec le compte d'une app : on pourrait lui
+      // écrire, et personne ne le lirait (voir APP_CHANNEL_KIND).
+      where: { id: { in: ids }, NOT: { email: { endsWith: `@${APP_EMAIL_DOMAIN}` } } },
       select: { id: true },
     });
     if (found.length !== ids.length) {
@@ -936,8 +944,11 @@ router.post("/messages/:messageId/reactions", requireAuth, async (req, res) => {
   if (!msg || msg.kind === "system") return res.status(404).json({ error: "not_found" });
   const member = await prisma.membership.findUnique({
     where: { userId_channelId: { userId: req.userId, channelId: msg.channelId } },
+    include: { channel: { select: { kind: true } } },
   });
   if (!member) return res.status(403).json({ error: "not_a_member" });
+  // Un 👍 sous un message d'app ne validerait rien non plus (voir APP_CHANNEL_KIND).
+  if (member.channel.kind === APP_CHANNEL_KIND) return res.status(403).json({ error: "read_only" });
 
   const existing = await prisma.reaction.findUnique({
     where: { messageId_userId_emoji: { messageId, userId: req.userId, emoji } },
