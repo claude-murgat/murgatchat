@@ -322,6 +322,8 @@ Tables (Prisma) :
 | `KEYCLOAK_TRUST_UNVERIFIED_EMAIL` | (vide)           | `1` = adresses non vérifiées acceptées (déconseillé) |
 | `SSO_RETURN_ORIGINS`       | (vide)                  | autres origines du web app, séparées par des virgules |
 | `PASSWORD_LOGIN_FORCE`     | (vide)                  | secours : `1` = connexion par mot de passe toujours permise (panne de Keycloak) |
+| `RELAIS_TOKEN`             | (vide = route coupée)   | secret du relais de la plateforme de déploiement, propre à `POST /relais/message` (distinct de `SUPPORT_NOTIFY_TOKEN`) |
+| `RELAIS_APPS_DOMAIN`       | (vide = aucun lien)     | domaine des petites apps (`apps.charlesmurgat.com`) : seul lien admis, vers l'app qui écrit |
 
 Génère une clé prod avec : `openssl rand -hex 32`.
 
@@ -381,6 +383,37 @@ l'administrateur Keycloak, valeurs de prod et déroulé de la bascule dans
 | DELETE  | `/bug-reports/:id`                 | supprimer un rapport (admin)                 |
 | GET     | `/gifs/search?q=&pos=`             | recherche/tendances GIF (proxy GIPHY, clé serveur) |
 | POST    | `/gifs/import`                     | ré-héberge le GIF choisi (`{ url }`) comme PJ chiffrée |
+| POST    | `/relais/message`                  | message privé d'une petite app (`Bearer RELAIS_TOKEN`, voir ci-dessous) |
+
+### Messages privés des petites apps (relais de la plateforme)
+
+Les petites apps de la plateforme de déploiement (dépôt Murgat-Ingenierie/deployer) qu'un
+administrateur de la plateforme a listées peuvent prévenir quelqu'un dans le chat, par
+exemple « Facture Dupont, 1 240 €, à valider » avec le lien de la facture. Elles ne
+joignent jamais le chat elles-mêmes : seul le relais de la plateforme
+(`plateforme/relais-chat`) appelle la route, avec `RELAIS_TOKEN`. Il reconnaît l'app,
+vérifie le message et plafonne les envois ; le chat revérifie tout.
+
+```
+POST /relais/message
+Authorization: Bearer <RELAIS_TOKEN>
+{"app": "factures", "email": "prenom.nom@charlesmurgat.com", "texte": "…", "lien": "https://factures.apps.charlesmurgat.com/…"}
+```
+
+- **Destinataire** : le compte actif qui a exactement cette adresse (en minuscules), pro
+  ou perso ; jamais un compte technique. Sinon `404 unknown_recipient`.
+- **Expéditeur** : le compte technique de l'app, créé au premier message (`app-factures`,
+  affiché « factures », adresse `factures@apps.murgatchat.local`). Il ne se connecte
+  jamais, n'est ni dans « Général », ni dans l'annuaire, ni dans le panneau d'admin, et ne
+  se supprime pas (`403 bot_protected`). Il écrit en conversation directe, une par app et
+  par personne, rouverte si la personne l'avait masquée. Personne ne lit les réponses.
+- **Texte** : 1 à 500 caractères, sans caractère invisible ni adresse web ; affiché tel
+  quel (les caractères de mise en forme Markdown sont échappés). **Lien** facultatif,
+  seulement vers l'app qui écrit (`https://<app>.<RELAIS_APPS_DOMAIN>/…`, sans
+  identifiants ni port, pas vers `/oauth2/`), ajouté sur sa propre ligne. Aucune pièce
+  jointe : la personne ouvre la facture dans l'app, derrière Keycloak.
+- **Réponses** : `200 { ok: true }` ; `400 invalid_payload` ; `401` mauvais secret ;
+  `404 unknown_recipient` ; `503 relais_disabled` sans `RELAIS_TOKEN`.
 
 ### Sélecteur de GIF (GIPHY)
 
