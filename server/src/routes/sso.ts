@@ -42,7 +42,7 @@ import crypto from "node:crypto";
 import { prisma } from "../db.ts";
 import { authenticate, signToken, requireAuth } from "../auth.ts";
 import { checkContract } from "../contractCheck.ts";
-import { BOT_USERNAME } from "../notify.ts";
+import { BOT_USERNAME, isTechnicalAccount, personWhere } from "../notify.ts";
 import { accountUser, createAccount, requireAdmin, welcomeAccount } from "./auth.ts";
 import {
   SsoFailure,
@@ -315,7 +315,7 @@ router.get("/directory", requireAuth, requireAdmin, async (req, res) => {
   const refresh = req.query.refresh === "1" || req.query.refresh === "true";
   const [users, dir] = await Promise.all([
     prisma.user.findMany({
-      where: { username: { not: BOT_USERNAME } },
+      where: personWhere(),
       orderBy: [{ displayName: "asc" }],
     }),
     keycloakDirectory(refresh),
@@ -437,8 +437,8 @@ async function resolveIn(
 
   const sameEmail = idn.email ? await tx.user.findUnique({ where: { email: idn.email } }) : null;
   if (sameEmail) {
-    // Jamais le compte technique des experts Claude et du pipeline.
-    if (sameEmail.username === BOT_USERNAME) throw new SsoFailure("conflict");
+    // Jamais un compte technique (experts Claude et pipeline, petites apps).
+    if (isTechnicalAccount(sameEmail)) throw new SsoFailure("conflict");
     // L'adresse Keycloak est celle d'un AUTRE compte du chat que celui à relier.
     if (linkUserId && sameEmail.id !== linkUserId) throw new SsoFailure("email_mismatch");
     if (!emailTrusted) throw new SsoFailure("email_unverified");

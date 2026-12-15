@@ -17,6 +17,7 @@ import uploadsRouter from "./routes/uploads.ts";
 import searchRouter, { ensureSearchIndex } from "./routes/search.ts";
 import bugReportsRouter from "./routes/bugReports.ts";
 import supportRouter from "./routes/support.ts";
+import relaisRouter from "./routes/relais.ts";
 import gifsRouter from "./routes/gifs.ts";
 import claudeRouter from "./routes/claude.ts";
 import pollsRouter from "./routes/polls.ts";
@@ -105,6 +106,8 @@ export function createServer() {
   app.use("/search", searchRouter);
   app.use("/bug-reports", bugReportsRouter);
   app.use("/support", supportRouter);
+  // Messages privés des petites apps, par le relais de la plateforme de déploiement.
+  app.use("/relais", relaisRouter);
   app.use("/gifs", gifsRouter);
   app.use("/claude", claudeRouter);
 
