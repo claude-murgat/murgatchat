@@ -406,7 +406,13 @@ Authorization: Bearer <RELAIS_TOKEN>
   affiché « factures », adresse `factures@apps.murgatchat.local`). Il ne se connecte
   jamais, n'est ni dans « Général », ni dans l'annuaire, ni dans le panneau d'admin, et ne
   se supprime pas (`403 bot_protected`). Il écrit en conversation directe, une par app et
-  par personne, rouverte si la personne l'avait masquée. Personne ne lit les réponses.
+  par personne, rouverte si la personne l'avait masquée.
+- **Lecture seule** : cette conversation (`Channel.kind = "app"`) se lit, mais on n'y
+  écrit pas. L'app ne lit pas ce qu'on y mettrait, et un « ok, validé » ou un 👍 ne
+  validerait rien. Le serveur refuse donc message, réponse et réaction (`read_only`), et
+  toute conversation ordinaire avec le compte de l'app (`POST /channels/dm` :
+  `400 invalid_target`). Le web et le mobile remplacent la saisie par un bandeau : pour
+  agir, ouvrir le lien du message. On peut la masquer, et transférer un message ailleurs.
 - **Texte** : 1 à 500 caractères, sans caractère invisible ni adresse web ; affiché tel
   quel (les caractères de mise en forme Markdown sont échappés). **Lien** facultatif,
   seulement vers l'app qui écrit (`https://<app>.<RELAIS_APPS_DOMAIN>/…`, sans
