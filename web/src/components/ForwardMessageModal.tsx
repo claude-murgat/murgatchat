@@ -30,8 +30,9 @@ export default function ForwardMessageModal({
   const norm = (s: string | null | undefined) =>
     (s || "").normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
   const ql = norm(q.trim());
-  const visible = channels.filter((c) =>
-    norm(c.isDirect ? c.displayName : c.name).includes(ql)
+  // Pas vers une conversation d'app : elle est en lecture seule (read_only).
+  const visible = channels.filter(
+    (c) => c.kind !== "app" && norm(c.isDirect ? c.displayName : c.name).includes(ql)
   );
 
   return (

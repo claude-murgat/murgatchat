@@ -133,6 +133,10 @@ export default function ChannelScreen({ route, navigation }) {
   const isGroup = channel?.isDirect && channel.members.length > 2;
   // Sondages : salons seulement ; un admin du salon ou du chat clôture ceux des autres.
   const pollsAllowed = canPollIn(channel);
+  // Conversation d'une petite app (factures…) : elle écrit, on lit. Elle ne lit
+  // pas les réponses, alors ni saisie, ni réponse, ni réaction — le serveur les
+  // refuse de toute façon (read_only). On agit en ouvrant le lien du message.
+  const readOnly = channel?.kind === "app";
   const canModeratePolls = !!user?.isAdmin || !!channel?.adminIds?.includes(user?.id);
   const title = channel?.isDirect ? channel.displayName : `# ${channel?.name || ""}`;
 
@@ -501,8 +505,8 @@ export default function ChannelScreen({ route, navigation }) {
                     message={item}
                     grouped={grouped}
                     currentUser={user}
-                    onReact={react}
-                    onReply={(m) => setReplyingTo(m)}
+                    onReact={readOnly ? undefined : react}
+                    onReply={readOnly ? undefined : (m) => setReplyingTo(m)}
                     onEdit={editMessage}
                     onDelete={deleteMessage}
                     onJumpToParent={jumpToMessage}
@@ -538,13 +542,19 @@ export default function ChannelScreen({ route, navigation }) {
         </View>
       )}
 
-      <Composer
-        onSend={send}
-        onTyping={notifyTyping}
-        placeholder={channel?.isDirect ? `Message à ${title}` : `Message dans ${title}`}
-        pollChannelId={pollsAllowed ? channelId : null}
-        onPollCreated={addPublishedMessage}
-      />
+      {readOnly ? (
+        <Text style={styles.readOnly}>
+          {title || "Cette app"} ne lit pas les réponses : pour agir, ouvrez le lien du message.
+        </Text>
+      ) : (
+        <Composer
+          onSend={send}
+          onTyping={notifyTyping}
+          placeholder={channel?.isDirect ? `Message à ${title}` : `Message dans ${title}`}
+          pollChannelId={pollsAllowed ? channelId : null}
+          onPollCreated={addPublishedMessage}
+        />
+      )}
 
       <Modal visible={showScheduled} transparent animationType="fade" onRequestClose={() => setShowScheduled(false)}>
         <Pressable style={styles.backdrop} onPress={() => setShowScheduled(false)}>
@@ -591,6 +601,15 @@ const styles = StyleSheet.create({
   dayText: { paddingHorizontal: 10, color: colors.textMuted, fontSize: 12 },
   empty: { textAlign: "center", color: colors.textMuted, padding: 24 },
   typing: { paddingHorizontal: 14, paddingVertical: 2, fontStyle: "italic", color: colors.textMuted, fontSize: 12 },
+  readOnly: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    color: colors.textMuted,
+    fontSize: 13,
+    textAlign: "center",
+  },
   replyBanner: {
     flexDirection: "row",
     alignItems: "center",

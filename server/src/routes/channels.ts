@@ -15,7 +15,13 @@ import { requireAuth } from "../auth.ts";
 import { publicUser } from "./auth.ts";
 import { encryptBody, decryptBody } from "../crypto.ts";
 import { safeUnlink } from "../storage.ts";
-import { BOT_USERNAME, supportChannelName } from "../notify.ts";
+import {
+  APP_CHANNEL_KIND,
+  APP_EMAIL_DOMAIN,
+  BOT_USERNAME,
+  personWhere,
+  supportChannelName,
+} from "../notify.ts";
 import { POLL_INCLUDE, serializePoll, type PollWithRelations } from "../polls.ts";
 
 // Formes « hydratées » renvoyées par nos requêtes Prisma. Les relations sont
@@ -71,7 +77,7 @@ export async function isMember(userId: string, channelId: string) {
 // tri des DM, non-lu) : un message de service n'y compte pas — « Bob a quitté le
 // salon » ne doit rendre le salon non lu chez personne.
 export const LAST_MESSAGE_WHERE = { delivered: true, kind: "user" } satisfies Prisma.MessageWhereInput;
-const CHANNEL_INCLUDE = {
+export const CHANNEL_INCLUDE = {
   memberships: { include: { user: true } },
   messages: { orderBy: { createdAt: "desc" }, take: 1, where: LAST_MESSAGE_WHERE },
 } satisfies Prisma.ChannelInclude;
@@ -206,13 +212,12 @@ const ACTIVE_ADMIN = {
 } satisfies Prisma.MembershipWhereInput;
 
 // Ceux qui peuvent reprendre un salon : des personnes au compte actif — jamais
-// le bot technique, qui ne lit rien. Une fonction, pas une constante : ce
-// module et notify.ts (BOT_USERNAME) s'importent l'un l'autre, et quand
-// notify.ts est chargé le premier, ce module s'évalue avant que BOT_USERNAME
-// existe.
+// un compte technique (le bot, une petite app), qui ne lit rien. Une fonction,
+// pas une constante : ce module et notify.ts s'importent l'un l'autre, et quand
+// notify.ts est chargé le premier, ce module s'évalue avant lui.
 function activePerson() {
   return {
-    username: { not: BOT_USERNAME },
+    ...personWhere(),
     status: "active",
   } satisfies Prisma.UserWhereInput;
 }
@@ -454,12 +459,13 @@ async function findManageable(channelId: string, userId: string) {
 }
 
 // Personnes qu'on peut ajouter à un salon : des comptes actifs, jamais le bot
-// technique « Claude » (auteur des messages des experts et du pipeline).
+// technique « Claude » (auteur des messages des experts et du pipeline) ni le
+// compte d'une petite app (routes/relais.ts).
 async function addableUsers(ids: unknown[]) {
   const wanted = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
   if (wanted.length === 0) return [];
   return prisma.user.findMany({
-    where: { id: { in: wanted }, status: "active", username: { not: BOT_USERNAME } },
+    where: { id: { in: wanted }, status: "active", ...personWhere() },
   });
 }
 
@@ -578,7 +584,9 @@ router.post("/dm", requireAuth, async (req, res) => {
 
   if (ids.length) {
     const found = await prisma.user.findMany({
-      where: { id: { in: ids } },
+      // Pas de conversation ordinaire avec le compte d'une app : on pourrait lui
+      // écrire, et personne ne le lirait (voir APP_CHANNEL_KIND).
+      where: { id: { in: ids }, NOT: { email: { endsWith: `@${APP_EMAIL_DOMAIN}` } } },
       select: { id: true },
     });
     if (found.length !== ids.length) {
@@ -936,8 +944,11 @@ router.post("/messages/:messageId/reactions", requireAuth, async (req, res) => {
   if (!msg || msg.kind === "system") return res.status(404).json({ error: "not_found" });
   const member = await prisma.membership.findUnique({
     where: { userId_channelId: { userId: req.userId, channelId: msg.channelId } },
+    include: { channel: { select: { kind: true } } },
   });
   if (!member) return res.status(403).json({ error: "not_a_member" });
+  // Un 👍 sous un message d'app ne validerait rien non plus (voir APP_CHANNEL_KIND).
+  if (member.channel.kind === APP_CHANNEL_KIND) return res.status(403).json({ error: "read_only" });
 
   const existing = await prisma.reaction.findUnique({
     where: { messageId_userId_emoji: { messageId, userId: req.userId, emoji } },
@@ -1461,7 +1472,12 @@ export async function ensureDefaultChannel() {
       data: { name: "Général", isDefault: true, isPrivate: false, isDirect: false },
     });
   }
-  const users = await prisma.user.findMany({ select: { id: true } });
+  // Tout le monde, sauf les comptes des petites apps : ils n'écrivent qu'en
+  // conversation directe (routes/relais.ts).
+  const users = await prisma.user.findMany({
+    where: { NOT: { email: { endsWith: `@${APP_EMAIL_DOMAIN}` } } },
+    select: { id: true },
+  });
   const members = await prisma.membership.findMany({
     where: { channelId: channel.id },
     select: { userId: true },
@@ -1508,7 +1524,7 @@ export async function ensureSelfDm(io: Server | null | undefined, userId: string
 // effet une fois fait. Renvoie le nombre de conversations créées.
 export async function ensureSelfDms(io?: Server | null) {
   const users = await prisma.user.findMany({
-    where: { username: { not: BOT_USERNAME } },
+    where: personWhere(),
     select: { id: true },
   });
   const direct = await prisma.channel.findMany({
