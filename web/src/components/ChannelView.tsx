@@ -213,6 +213,71 @@ function fmtBytes(n: number) {
   return `${(n / 1024 / 1024).toFixed(1)} Mo`;
 }
 
+interface ImageThumbProps {
+  attachment: Attachment;
+  onOpen: () => void;
+  onDownload: (e: React.MouseEvent) => void;
+}
+
+// Vignette d'une image jointe. Issue #559 : pendant le téléchargement, la zone
+// restait vide/figée sans aucun retour visuel (ressenti comme une app qui ne
+// répond pas). On superpose un indicateur de chargement tant que l'`<img>` n'a
+// pas émis `load` (ou `error`). `loading="lazy"` évite par ailleurs de charger
+// d'un coup toutes les vignettes du fil, au profit de celles qui sont visibles.
+//
+// Vignette bornée à la largeur du message (`max-w-full`) : une image de 320 px
+// faisait déborder le fil sur les mobiles étroits. `object-scale-down`
+// n'agrandit jamais une petite image, posée sur un fond neutre aux dimensions
+// minimales de la vignette.
+function ImageThumb({ attachment: a, onOpen, onDownload }: ImageThumbProps) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <div className="group/att relative max-w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100 sm:max-w-xs">
+      <button
+        type="button"
+        onClick={onOpen}
+        title={a.filename}
+        className="block max-w-full focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-aubergine-400"
+      >
+        {!loaded && (
+          <div
+            role="status"
+            aria-label="Chargement de la photo…"
+            className="pointer-events-none absolute inset-0 grid place-items-center"
+          >
+            <div className="size-7 animate-spin rounded-full border-2 border-slate-300 border-t-slate-500" />
+          </div>
+        )}
+        <img
+          src={attachmentUrl(a.id)}
+          alt={a.filename}
+          loading="lazy"
+          // `error` lève aussi l'indicateur : une image cassée afficherait
+          // l'icône du navigateur plutôt que de tourner indéfiniment.
+          onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(true)}
+          className="block max-h-64 min-h-20 min-w-28 max-w-full object-scale-down"
+        />
+      </button>
+      {/* Légende au survol (souris uniquement : `hover:` ne s'applique pas aux
+          écrans tactiles), sous le bouton de téléchargement. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 via-black/30 to-transparent pb-2 pl-2.5 pr-14 pt-8 text-white opacity-0 transition-opacity group-hover/att:opacity-100">
+        <div className="truncate text-xs font-medium">{a.filename}</div>
+        <div className="text-[11px] text-white/80">{fmtBytes(a.size)}</div>
+      </div>
+      <button
+        type="button"
+        title="Télécharger"
+        aria-label={`Télécharger ${a.filename}`}
+        onClick={onDownload}
+        className="absolute bottom-2 right-2 grid size-9 place-items-center rounded-full bg-white/90 text-aubergine-700 shadow-md ring-1 ring-black/10 backdrop-blur-sm transition hover:bg-white hover:text-aubergine-800 active:scale-95 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-aubergine-400"
+      >
+        <DownloadIcon className="size-[18px]" />
+      </button>
+    </div>
+  );
+}
+
 interface AttachmentsProps {
   attachments?: Attachment[];
 }
@@ -238,43 +303,13 @@ function Attachments({ attachments }: AttachmentsProps) {
             downloadAttachment(a);
           };
           if (isImg) {
-            // Vignette bornée à la largeur du message (`max-w-full`) : une image
-            // de 320 px faisait déborder le fil sur les mobiles étroits.
-            // `object-scale-down` n'agrandit jamais une petite image, posée sur
-            // un fond neutre aux dimensions minimales de la vignette.
             return (
-              <div
+              <ImageThumb
                 key={a.id}
-                className="group/att relative max-w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100 sm:max-w-xs"
-              >
-                <button
-                  type="button"
-                  onClick={() => setSelected(a)}
-                  title={a.filename}
-                  className="block max-w-full focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-aubergine-400"
-                >
-                  <img
-                    src={attachmentUrl(a.id)}
-                    alt={a.filename}
-                    className="block max-h-64 min-h-20 min-w-28 max-w-full object-scale-down"
-                  />
-                </button>
-                {/* Légende au survol (souris uniquement : `hover:` ne s'applique
-                    pas aux écrans tactiles), sous le bouton de téléchargement. */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/70 via-black/30 to-transparent pb-2 pl-2.5 pr-14 pt-8 text-white opacity-0 transition-opacity group-hover/att:opacity-100">
-                  <div className="truncate text-xs font-medium">{a.filename}</div>
-                  <div className="text-[11px] text-white/80">{fmtBytes(a.size)}</div>
-                </div>
-                <button
-                  type="button"
-                  title="Télécharger"
-                  aria-label={`Télécharger ${a.filename}`}
-                  onClick={download}
-                  className="absolute bottom-2 right-2 grid size-9 place-items-center rounded-full bg-white/90 text-aubergine-700 shadow-md ring-1 ring-black/10 backdrop-blur-sm transition hover:bg-white hover:text-aubergine-800 active:scale-95 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-aubergine-400"
-                >
-                  <DownloadIcon className="size-[18px]" />
-                </button>
-              </div>
+                attachment={a}
+                onOpen={() => setSelected(a)}
+                onDownload={download}
+              />
             );
           }
           // Issue #371 : icône spécifique au type de fichier (PDF, Word, Excel…)

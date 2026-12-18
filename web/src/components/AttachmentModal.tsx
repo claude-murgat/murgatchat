@@ -154,10 +154,44 @@ interface SpinnerProps {
 
 function Spinner({ label }: SpinnerProps) {
   return (
-    <div className="flex flex-col items-center gap-3 text-white/80">
+    <div role="status" className="flex flex-col items-center gap-3 text-white/80">
       <div className="w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin" />
       <div className="text-sm">{label}</div>
     </div>
+  );
+}
+
+// Aperçu plein écran d'une image : contrairement au reste de la modale (PDF,
+// Office…), les octets ne sont pas préchargés — l'`<img>` télécharge lui-même
+// depuis l'URL authentifiée. Issue #559 : sur mobile/connexion lente, la zone
+// restait vide et figée pendant ce temps, sans aucun retour visuel. On affiche
+// donc le même spinner que pour les documents jusqu'au `load` (ou `error`).
+interface ImageViewProps {
+  url: string;
+  alt: string;
+}
+
+function ImageView({ url, alt }: ImageViewProps) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <>
+      {!loaded && (
+        <div className="grid min-h-[40vh] w-[70vw] max-w-sm place-items-center">
+          <Spinner label="Chargement de la photo…" />
+        </div>
+      )}
+      <img
+        src={url}
+        alt={alt}
+        // `error` lève aussi l'indicateur : une image cassée afficherait l'icône
+        // du navigateur plutôt que de tourner indéfiniment.
+        onLoad={() => setLoaded(true)}
+        onError={() => setLoaded(true)}
+        className={`max-w-[92vw] max-h-[82vh] object-contain rounded-sm ${
+          loaded ? "block" : "hidden"
+        }`}
+      />
+    </>
   );
 }
 
@@ -628,13 +662,7 @@ export default function AttachmentModal({ attachment, onClose }: AttachmentModal
 
       <div className="flex-1 min-h-0 grid place-items-center p-4" onClick={onClose}>
         <div className="max-w-full max-h-full" onClick={(e) => e.stopPropagation()}>
-          {kind === "image" && (
-            <img
-              src={url}
-              alt={attachment.filename}
-              className="max-w-[92vw] max-h-[82vh] object-contain rounded-sm"
-            />
-          )}
+          {kind === "image" && <ImageView url={url} alt={attachment.filename} />}
           {kind === "video" && (
             <video
               src={url}
