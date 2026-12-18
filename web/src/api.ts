@@ -241,16 +241,66 @@ export function downloadAttachment(attachment: Attachment) {
   document.body.removeChild(a);
 }
 
-// Issue #479 : télécharge en une seule action toutes les pièces jointes d'un
-// message qui en comporte plusieurs, au lieu de les enregistrer une par une. On
-// réutilise `downloadAttachment` (un seul comportement, y compris sous Tauri),
-// mais on espace les déclenchements : les navigateurs bloquent les
-// téléchargements programmatiques trop rapprochés et n'en garderaient qu'un.
+// Donne un nom unique dans l'archive : deux pièces jointes peuvent partager le
+// même nom de fichier, or zip.file() écraserait silencieusement l'entrée
+// précédente. On suffixe « (2) », « (3) »… avant l'extension, comme un navigateur.
+function uniqueArchiveName(used: Set<string>, name: string) {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dot = name.lastIndexOf(".");
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  let i = 2;
+  while (used.has(`${base} (${i})${ext}`)) i++;
+  const unique = `${base} (${i})${ext}`;
+  used.add(unique);
+  return unique;
+}
+
+// Issue #566 : télécharge en une seule action toutes les pièces jointes d'un
+// message qui en comporte plusieurs. Auparavant on enregistrait chaque fichier
+// séparément, ce qui ouvrait une boîte de dialogue d'enregistrement par fichier
+// (fastidieux, cf. issue #479). On récupère désormais chaque fichier via son URL
+// authentifiée et on les regroupe dans une seule archive zip, téléchargée en un
+// unique clic (même motif de téléchargement de blob généré que BugReportModal /
+// KeycloakPanel). jszip est déjà dans l'arbre de dépendances (rendu .docx via
+// mammoth) ; on le déclare explicitement dans package.json.
+//
+// Repli : si la récupération ou la compression échoue (réseau, plateforme), on
+// retombe sur l'ancien comportement — un téléchargement direct par fichier —
+// pour ne pas priver l'utilisateur de ses fichiers. Les navigateurs bloquant les
+// téléchargements programmatiques trop rapprochés, on espace alors les clics.
 export async function downloadAllAttachments(attachments: Attachment[]) {
-  for (let i = 0; i < attachments.length; i++) {
-    downloadAttachment(attachments[i]);
-    if (i < attachments.length - 1) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+  if (attachments.length === 0) return;
+  try {
+    const { default: JSZip } = await import("jszip");
+    const zip = new JSZip();
+    const used = new Set<string>();
+    await Promise.all(
+      attachments.map(async (att) => {
+        const res = await fetch(attachmentUrl(att.id));
+        if (!res.ok) throw new Error(`download ${att.id}: HTTP ${res.status}`);
+        zip.file(uniqueArchiveName(used, att.filename || att.id), await res.blob());
+      }),
+    );
+    const archive = await zip.generateAsync({ type: "blob" });
+    const url = URL.createObjectURL(archive);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pieces-jointes-${new Date().toISOString().slice(0, 10)}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    logEvent("warn", `[attachments] archive zip impossible, repli fichier par fichier: ${err}`);
+    for (let i = 0; i < attachments.length; i++) {
+      downloadAttachment(attachments[i]);
+      if (i < attachments.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
     }
   }
 }
