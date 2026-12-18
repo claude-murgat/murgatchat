@@ -287,7 +287,7 @@ fn bring_to_front(window: &WebviewWindow) {
     let timestamp = gtk_window
         .window()
         .and_then(|gdk_window| gdk_window.downcast::<gdkx11::X11Window>().ok())
-        .map(|x11_window| gdkx11::functions::x11_get_server_time(&x11_window))
+        .map(|x11_window| gdkx11::x11_get_server_time(&x11_window))
         .unwrap_or(gtk::gdk::ffi::GDK_CURRENT_TIME as u32);
     gtk_window.present_with_time(timestamp);
 }
