@@ -263,13 +263,16 @@ export default function MessageItem({
             <Pressable style={styles.sheet} onPress={() => {}}>
               {!confirmDel ? (
                 <>
-                  <MenuItem
-                    label="😀  Réagir"
-                    onPress={() => {
-                      setMenu(false);
-                      setPicker(true);
-                    }}
-                  />
+                  {/* Sans onReact (conversation d'app, en lecture seule) : pas de réaction. */}
+                  {onReact && (
+                    <MenuItem
+                      label="😀  Réagir"
+                      onPress={() => {
+                        setMenu(false);
+                        setPicker(true);
+                      }}
+                    />
+                  )}
                   {onReply && (
                     <MenuItem
                       label="↩  Répondre"

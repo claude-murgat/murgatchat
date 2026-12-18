@@ -12,7 +12,7 @@ import { getVapidPublicKey } from "../webpush.ts";
 import { verifyReadToken } from "../pushReadToken.ts";
 import { revokeUserSessions } from "../socket.ts";
 import { purgeUser } from "../userPurge.ts";
-import { BOT_USERNAME, leavePipelineChannel } from "../notify.ts";
+import { isTechnicalAccount, leavePipelineChannel, personWhere } from "../notify.ts";
 import { passwordLoginEnabled } from "../sso.ts";
 
 const router = Router();
@@ -512,10 +512,11 @@ router.get("/users", requireAuth, requireAdmin, async (req, res) => {
   const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string, 10) || 50));
   const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
 
-  // Le bot (compte technique, jamais connecté) n'a rien à faire ici : le
-  // désactiver, le promouvoir ou lui céder la propriété n'aurait aucun sens.
+  // Les comptes techniques (le bot, les petites apps ; jamais connectés) n'ont
+  // rien à faire ici : les désactiver, les promouvoir ou leur céder la propriété
+  // n'aurait aucun sens.
   const where: Prisma.UserWhereInput = {
-    username: { not: BOT_USERNAME },
+    ...personWhere(),
     ...(q
       ? {
           OR: [
@@ -626,9 +627,9 @@ router.delete("/users/:id", requireAuth, requireAdmin, async (req, res) => {
   const me = req.user!;
   if (target.isOwner) return res.status(403).json({ error: "owner_protected" });
   if (target.id === me.id) return res.status(403).json({ error: "self_delete_forbidden" });
-  // Auteur des réponses des experts Claude et du fil du pipeline : le supprimer
-  // effacerait toutes ces conversations.
-  if (target.username === BOT_USERNAME) return res.status(403).json({ error: "bot_protected" });
+  // Auteur des réponses des experts Claude et du fil du pipeline, ou des messages
+  // d'une petite app : le supprimer effacerait toutes ces conversations.
+  if (isTechnicalAccount(target)) return res.status(403).json({ error: "bot_protected" });
   if (target.isAdmin && !me.isOwner) {
     return res.status(403).json({ error: "owner_required_for_admin" });
   }

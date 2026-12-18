@@ -10,11 +10,40 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "./db.ts";
 import { encryptBody } from "./crypto.ts";
+import type { Prisma } from "@prisma/client";
 import type { Server } from "socket.io";
 import { serializeMessage, isMember, removeMember } from "./routes/channels.ts";
 
 // Exporté : le panneau d'admin écarte ce compte technique (routes/auth.ts).
 export const BOT_USERNAME = "claude";
+
+// Comptes techniques des petites apps de la plateforme de déploiement, auteurs de
+// leurs messages privés (routes/relais.ts) : `<app>@apps.murgatchat.local`, un
+// domaine qu'aucune personne ni aucun compte Keycloak n'a. Comme le bot, ils ne
+// se connectent jamais et n'apparaissent dans aucune liste de personnes.
+export const APP_EMAIL_DOMAIN = "apps.murgatchat.local";
+
+// Conversation d'une petite app avec un salarié (Channel.kind) : directe, figée à
+// {compte de l'app, salarié}, et en lecture seule pour le salarié. L'app ne lit
+// rien de ce qu'on y écrirait : un « ok, c'est validé » tapé là ne validerait
+// rien. Ni message, ni réaction, ni réponse — on agit en ouvrant le lien.
+export const APP_CHANNEL_KIND = "app";
+
+/** Compte technique : le bot « Claude » ou le compte d'une petite app. */
+export function isTechnicalAccount(u: { username: string; email: string }) {
+  return u.username === BOT_USERNAME || u.email.endsWith(`@${APP_EMAIL_DOMAIN}`);
+}
+
+/**
+ * Filtre Prisma des personnes : ni le bot, ni un compte d'app. Une fonction, pas
+ * une constante : routes/channels.ts et ce module s'importent l'un l'autre.
+ */
+export function personWhere() {
+  return {
+    username: { not: BOT_USERNAME },
+    NOT: { email: { endsWith: `@${APP_EMAIL_DOMAIN}` } },
+  } satisfies Prisma.UserWhereInput;
+}
 
 function token() {
   return process.env.SUPPORT_NOTIFY_TOKEN || "";
