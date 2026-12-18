@@ -1,10 +1,13 @@
 import { test, expect } from "@playwright/test";
+import fs from "node:fs/promises";
 
-// Issue #479 : quand un message comporte plusieurs pièces jointes, un bouton
-// « Tout télécharger » doit permettre de les enregistrer toutes en une seule
-// action (un téléchargement par fichier), au lieu de cliquer sur chaque bouton
-// individuel. Le bouton ne doit PAS apparaître lorsqu'il n'y a qu'une pièce
-// jointe (le bouton par fichier suffit alors).
+// Issue #479 / #566 : quand un message comporte plusieurs pièces jointes, un
+// bouton « Tout télécharger » doit permettre de les enregistrer toutes en une
+// seule action, au lieu de cliquer sur chaque bouton individuel. Depuis #566 ce
+// n'est plus un téléchargement par fichier (une boîte de dialogue chacun,
+// fastidieux) mais UNE archive zip unique regroupant tous les fichiers. Le bouton
+// ne doit PAS apparaître lorsqu'il n'y a qu'une pièce jointe (le bouton par
+// fichier suffit alors).
 //
 // `bypassCSP` : le stack e2e sert l'API en http://localhost:4001, que la CSP de
 // nginx (`img-src … https:`) refuse pour les vignettes — en production l'API est
@@ -69,7 +72,7 @@ async function send(page, files, text) {
   return messageRow(page, text);
 }
 
-test("plusieurs pièces jointes : « Tout télécharger » enregistre tous les fichiers (#479)", async ({
+test("plusieurs pièces jointes : « Tout télécharger » produit une archive zip (#479, #566)", async ({
   page,
 }) => {
   await bootstrapAdmin(page);
@@ -81,14 +84,27 @@ test("plusieurs pièces jointes : « Tout télécharger » enregistre tous les f
   const downloadAll = row.getByRole("button", { name: `Tout télécharger (${files.length})` });
   await expect(downloadAll).toBeVisible();
 
-  // Un clic déclenche bien un téléchargement par fichier (les noms couvrent
-  // exactement l'ensemble des pièces jointes, sans doublon ni oubli).
+  // Un clic déclenche UN SEUL téléchargement : une archive .zip (et non plus un
+  // fichier par pièce jointe, cf. #566).
   const downloads = [];
   page.on("download", (d) => downloads.push(d));
-  await downloadAll.click();
-  await expect.poll(() => downloads.length, { timeout: 15_000 }).toBe(files.length);
-  const names = downloads.map((d) => d.suggestedFilename()).sort();
-  expect(names).toEqual(files.map((f) => f.name).sort());
+  const [download] = await Promise.all([page.waitForEvent("download"), downloadAll.click()]);
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+
+  // L'archive regroupe EXACTEMENT toutes les pièces jointes, sans oubli : les
+  // noms de fichiers sont stockés en clair dans les en-têtes zip (y compris quand
+  // les données sont compressées), on les retrouve donc dans les octets bruts.
+  const buf = await fs.readFile(await download.path());
+  expect(buf.subarray(0, 2).toString("latin1")).toBe("PK"); // signature zip
+  for (const f of files) {
+    expect(buf.includes(Buffer.from(f.name, "latin1"))).toBeTruthy();
+  }
+
+  // Et il n'y a pas d'autre téléchargement parasite (le regroupement est bien
+  // unique, c'est tout l'objet de #566). On laisse un court délai pour attraper
+  // un éventuel second événement avant d'assurer qu'il n'y en a qu'un.
+  await page.waitForTimeout(500);
+  expect(downloads.length).toBe(1);
 });
 
 test("une seule pièce jointe : pas de bouton « Tout télécharger » (#479)", async ({ page }) => {

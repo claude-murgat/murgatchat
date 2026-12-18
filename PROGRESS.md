@@ -1960,10 +1960,13 @@ dépendances relevées, aucune fonctionnalité nouvelle.
      ramène la fenêtre (single-instance). `desktop-installer.yml` construit aussi Linux
      (`-f platform=linux|windows|all`).
 
-173. **« Tout télécharger »** (issue #479, #496) — un message à plusieurs pièces jointes
-     affiche sous elles un bouton « Tout télécharger (N) » qui les enregistre toutes d'un
-     coup (`downloadAllAttachments` dans `web/src/api.ts`, mêmes téléchargements qu'un clic
-     par pièce, espacés de 300 ms : un navigateur n'en garderait qu'un sinon). Test : e2e
+173. **« Tout télécharger »** (issue #479, #496, #566) — un message à plusieurs pièces
+     jointes affiche sous elles un bouton « Tout télécharger (N) ». Depuis #566, au lieu
+     d'enregistrer chaque fichier séparément (une boîte de dialogue par fichier,
+     fastidieux), `downloadAllAttachments` (`web/src/api.ts`) récupère les fichiers et les
+     regroupe dans une seule archive zip (`jszip`, importé en chunk paresseux ; déjà dans
+     l'arbre via `mammoth`), téléchargée en un unique clic. Repli automatique sur l'ancien
+     comportement fichier-par-fichier si la compression échoue. Test : e2e
      `attachments-download-all.spec.js`.
 
 ## Itération 2026-11-19 (suite) — une release en quelques minutes, l'APK qui se met à jour (1.6.17)
