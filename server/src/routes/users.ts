@@ -2,19 +2,20 @@ import { Router } from "express";
 import { prisma } from "../db.ts";
 import { requireAuth } from "../auth.ts";
 import { publicUser } from "./auth.ts";
-import { BOT_USERNAME } from "../notify.ts";
+import { personWhere } from "../notify.ts";
 
 const router = Router();
 
 // Annuaire des sélecteurs de personnes (nouveau message, ajout à un salon,
 // recherche) : seulement des comptes actifs — un compte désactivé ne lit plus
-// rien, et le bot technique « Claude » ne répond que dans la section CLAUDE.
+// rien, le bot technique « Claude » ne répond que dans la section CLAUDE, et le
+// compte d'une petite app ne lit pas les réponses (routes/relais.ts).
 router.get("/", requireAuth, async (req, res) => {
   const q = (req.query.q || "").toString().trim();
   const users = await prisma.user.findMany({
     where: {
       status: "active",
-      username: { not: BOT_USERNAME },
+      ...personWhere(),
       ...(q
         ? {
             OR: [
