@@ -102,8 +102,11 @@ export interface Channel {
    * Absent d'un serveur antérieur à la 1.6.0.
    */
   hiddenAt?: string | null;
-  /** "claude" = conversation privée avec un expert Claude (section CLAUDE). */
-  kind?: "standard" | "claude";
+  /**
+   * "claude" = conversation privée avec un expert Claude (section CLAUDE).
+   * "app" = conversation directe d'une petite app (factures…) : en lecture seule.
+   */
+  kind?: "standard" | "claude" | "app";
   /** Clé de l'expert consulté (canaux kind="claude") : "supervision", "management"… */
   expert?: string | null;
   description: string | null;

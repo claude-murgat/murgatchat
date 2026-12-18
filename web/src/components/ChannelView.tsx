@@ -628,6 +628,8 @@ export default function ChannelView({
   function onDragEnter(e: React.DragEvent<HTMLElement>) {
     if (!isFileDrag(e)) return;
     e.preventDefault();
+    // Conversation d'app en lecture seule : rien à joindre (le dépôt est ignoré).
+    if (channel?.kind === "app") return;
     dragDepth.current += 1;
     setDragging(true);
   }
@@ -659,7 +661,9 @@ export default function ChannelView({
   // encore ouverte au boot, on patiente : l'effet se rejoue quand `channel`
   // devient disponible.
   useEffect(() => {
-    if (!sharedFiles?.length || !channel) return;
+    // Pas dans une conversation d'app (lecture seule) : les photos attendent la
+    // prochaine conversation ouverte plutôt que de se perdre.
+    if (!sharedFiles?.length || !channel || channel.kind === "app") return;
     composerRef.current?.ingestFiles(sharedFiles);
     onSharedFilesHandled?.();
   }, [sharedFiles, channel, onSharedFilesHandled]);
@@ -1318,6 +1322,10 @@ export default function ChannelView({
   // pas de gestion de membres (canal figé à {utilisateur, bot} — voir
   // server/src/routes/claude.ts).
   const isClaude = channel.kind === "claude";
+  // Conversation d'une petite app (factures…) : elle écrit, on lit. Elle ne lit
+  // pas les réponses, alors ni saisie, ni réponse, ni réaction — le serveur les
+  // refuse de toute façon (read_only). On agit en ouvrant le lien du message.
+  const readOnly = channel.kind === "app";
   const headerTitle = channel.isDirect
     ? channel.displayName
     : isClaude
@@ -1595,9 +1603,9 @@ export default function ChannelView({
                   onEdit={editMessage}
                   onDelete={deleteMessage}
                   onHide={hideMessage}
-                  onReply={() => setReplyingTo(m)}
+                  onReply={readOnly ? undefined : () => setReplyingTo(m)}
                   onForward={() => setForwardingMessage(m)}
-                  onReact={reactToMessage}
+                  onReact={readOnly ? undefined : reactToMessage}
                   onJumpToParent={jumpToMessage}
                   canModeratePolls={canModeratePolls}
                   onPollChange={applyPoll}
@@ -1629,60 +1637,71 @@ export default function ChannelView({
         )}
       </div>
 
-      <div
-        className="border-t border-slate-200 px-3 pt-1"
-        style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
-      >
-        <div className="h-4 px-1 text-xs italic text-slate-500 truncate">
-          {claudeStatus
-            ? `✳️ ${claudeStatus}…`
-            : typingUserIds.length > 0
-            ? `${typingLabel(typingUserIds, channel, currentUser)}…`
-            : ""}
+      {readOnly ? (
+        <div
+          className="border-t border-slate-200 px-4 pt-3 text-sm text-slate-500 text-center"
+          style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
+          data-testid="app-readonly-notice"
+        >
+          {channel.displayName || "Cette app"} ne lit pas les réponses : pour agir, ouvrez
+          le lien du message.
         </div>
-        {replyingTo && (
-          <div className="mb-1 flex items-center gap-2 px-2 py-1.5 rounded-sm bg-aubergine-700/10 border border-aubergine-700/30 text-xs">
-            <span className="text-aubergine-700 font-semibold">↩ Réponse à</span>
-            <span className="font-medium text-slate-900">
-              {replyingTo.author?.displayName || "?"}
-            </span>
-            <span className="flex-1 truncate text-slate-600">
-              {previewSnippet(replyingTo.body, 90)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setReplyingTo(null)}
-              className="text-slate-500 hover:text-slate-900 px-1"
-              title="Annuler la réponse"
-            >
-              ✕
-            </button>
+      ) : (
+        <div
+          className="border-t border-slate-200 px-3 pt-1"
+          style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
+        >
+          <div className="h-4 px-1 text-xs italic text-slate-500 truncate">
+            {claudeStatus
+              ? `✳️ ${claudeStatus}…`
+              : typingUserIds.length > 0
+              ? `${typingLabel(typingUserIds, channel, currentUser)}…`
+              : ""}
           </div>
-        )}
-        <Composer
-          // Un brouillon est propre à SA conversation : le remontage par salon
-          // (`key`) garantit qu'il ne « fuit » jamais vers une autre conversation
-          // (risque d'envoi au mauvais destinataire — #144), tandis que
-          // `initialDraft`/`onDraftChange` le conservent et le restaurent au
-          // retour sur le salon (#165). Le store vit dans `draftsRef` (ci-dessus).
-          key={channel.id}
-          ref={composerRef}
-          initialDraft={draftsRef.current[channel.id]}
-          onDraftChange={(draft) => {
-            draftsRef.current[channel.id] = draft;
-          }}
-          onSend={send}
-          onTyping={notifyTyping}
-          onCreatePoll={isSalon(channel) ? () => setPollChannelId(channel.id) : undefined}
-          members={channel.members}
-          currentUser={currentUser}
-          placeholder={
-            channel.isDirect
-              ? `Message à ${channel.displayName}`
-              : `Message dans #${channel.name}`
-          }
-        />
-      </div>
+          {replyingTo && (
+            <div className="mb-1 flex items-center gap-2 px-2 py-1.5 rounded-sm bg-aubergine-700/10 border border-aubergine-700/30 text-xs">
+              <span className="text-aubergine-700 font-semibold">↩ Réponse à</span>
+              <span className="font-medium text-slate-900">
+                {replyingTo.author?.displayName || "?"}
+              </span>
+              <span className="flex-1 truncate text-slate-600">
+                {previewSnippet(replyingTo.body, 90)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReplyingTo(null)}
+                className="text-slate-500 hover:text-slate-900 px-1"
+                title="Annuler la réponse"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          <Composer
+            // Un brouillon est propre à SA conversation : le remontage par salon
+            // (`key`) garantit qu'il ne « fuit » jamais vers une autre conversation
+            // (risque d'envoi au mauvais destinataire — #144), tandis que
+            // `initialDraft`/`onDraftChange` le conservent et le restaurent au
+            // retour sur le salon (#165). Le store vit dans `draftsRef` (ci-dessus).
+            key={channel.id}
+            ref={composerRef}
+            initialDraft={draftsRef.current[channel.id]}
+            onDraftChange={(draft) => {
+              draftsRef.current[channel.id] = draft;
+            }}
+            onSend={send}
+            onTyping={notifyTyping}
+            onCreatePoll={isSalon(channel) ? () => setPollChannelId(channel.id) : undefined}
+            members={channel.members}
+            currentUser={currentUser}
+            placeholder={
+              channel.isDirect
+                ? `Message à ${channel.displayName}`
+                : `Message dans #${channel.name}`
+            }
+          />
+        </div>
+      )}
 
       {pollChannelId === channel.id && (
         <PollModal

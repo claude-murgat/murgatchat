@@ -19,6 +19,7 @@ import { NotificationEventSchema } from "../../shared/contracts.ts";
 import { checkContract } from "./contractCheck.ts";
 import { claudeExpertEnabled, dispatchExpertTurn } from "./claudeHelper.ts";
 import { DEFAULT_EXPERT } from "./experts.ts";
+import { APP_CHANNEL_KIND } from "./notify.ts";
 
 // Sous-ensemble des colonnes `User` que le calcul DnD lit vraiment. En
 // production l'appelant passe une ligne Prisma complète, mais les tests
@@ -437,6 +438,8 @@ export function setupSocket(httpServer: HttpServer, corsOrigin?: string) {
           include: { channel: { select: { kind: true, expert: true, isDirect: true } } },
         });
         if (!member) return ack?.({ error: "not_a_member" });
+        // Conversation d'une petite app : personne ne lirait la réponse.
+        if (member.channel.kind === APP_CHANNEL_KIND) return ack?.({ error: "read_only" });
 
         if (parentId) {
           const parent = await prisma.message.findUnique({ where: { id: parentId } });
