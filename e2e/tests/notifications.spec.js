@@ -136,6 +136,10 @@ function fakeTauri() {
           return true;
         case "plugin:image|new":
           return 7;
+        case "can_self_update":
+          return true;
+        case "plugin:updater|check":
+          return window.__update ?? null;
         default:
           return null;
       }
@@ -269,6 +273,31 @@ for (const [situation, leave, back] of [
     await desktop.context().close();
   });
 }
+
+test("desktop : une version publiée app ouverte s'annonce sans relancer l'app", async ({
+  browser,
+  request,
+}) => {
+  const { alice } = await accounts(request);
+  const page = await openApp(browser, alice, { init: fakeTauri, route: (p) => p.clock.install() });
+  const publish = (version) =>
+    page.evaluate((v) => (window.__update = { rid: 1, currentVersion: "0.0.0", version: v }), version);
+  const banner = (version) => page.getByText(`Nouvelle version disponible (${version})`);
+  await expect
+    .poll(() => page.evaluate(() => window.__calls.some((c) => c.cmd === "plugin:updater|check")))
+    .toBe(true);
+  await expect(page.getByText(/Nouvelle version disponible/)).toHaveCount(0);
+
+  // Fenêtre jamais touchée : la vérification périodique suffit.
+  await publish("99.0.0");
+  await page.clock.fastForward("15:00");
+  await expect(banner("99.0.0")).toBeVisible();
+
+  // Retour sur la fenêtre : pas d'attente.
+  await publish("99.0.1");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(banner("99.0.1")).toBeVisible();
+});
 
 test("desktop : une conversation lue retire ses toasts du centre de notifications", async ({
   request,

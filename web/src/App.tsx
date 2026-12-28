@@ -406,9 +406,10 @@ export default function App() {
     };
   }, [userId]);
 
-  // Desktop (Tauri): auto-update via the updater plugin. On launch, check the
-  // signed GitHub release endpoint; if a newer version exists, surface the SAME
-  // banner with an "Installer" action (download + install + relaunch).
+  // Desktop (Tauri): auto-update via the updater plugin. Check the signed GitHub
+  // release endpoint; if a newer version exists, surface the SAME banner with an
+  // "Installer" action (download + install + relaunch). Au focus et toutes les
+  // 15 min aussi : l'app reste des jours dans le tray sans être relancée.
   // Au lancement, connecté ou non : le bandeau s'affiche aussi sur l'écran de
   // connexion. Une app déconnectée (session expirée…) doit pouvoir se mettre à
   // jour, surtout quand le serveur n'accepte plus que des connexions que sa
@@ -416,13 +417,19 @@ export default function App() {
   useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
-    checkDesktopUpdate().then((update) => {
-      if (cancelled || !update) return;
-      desktopUpdateRef.current = update;
-      setUpdateInfo({ updateAvailable: true, latest: update.version });
-    });
+    const run = () =>
+      checkDesktopUpdate().then((update) => {
+        if (cancelled || !update) return;
+        desktopUpdateRef.current = update;
+        setUpdateInfo({ updateAvailable: true, latest: update.version });
+      });
+    run();
+    window.addEventListener("focus", run);
+    const iv = setInterval(run, 15 * 60_000);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", run);
+      clearInterval(iv);
     };
   }, []);
 
