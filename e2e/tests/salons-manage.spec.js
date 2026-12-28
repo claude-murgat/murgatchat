@@ -274,6 +274,53 @@ test("quitter un salon depuis le menu contextuel ; les autres en voient la trace
   await expect(systemLine(alicePage, "a quitté le groupe")).toBeVisible();
 });
 
+test("un groupe non lu remonte en tête de la liste des groupes (#570)", async ({
+  browser,
+  request,
+}) => {
+  const { alice, bob } = await setup(request);
+  const t = tag();
+  // Deux groupes dont Alice et Bob sont membres, nommés pour encadrer l'ordre
+  // alphabétique : « aaa… » puis « zzz… ».
+  const aaaName = `aaa-${t}`;
+  const zzzName = `zzz-${t}`;
+  await call(request, alice.token, "POST", "/channels", { name: aaaName, memberIds: [bob.user.id] });
+  await call(request, alice.token, "POST", "/channels", { name: zzzName, memberIds: [bob.user.id] });
+
+  const page = await openAs(browser, alice);
+  // Locator maison plutôt que salonItem : non lu, la ligne gagne une pastille
+  // « Non lu » dont le titre s'ajoute au nom accessible du bouton (« # zzz…
+  // Non lu »), ce que l'ancre finale de salonItem ne tolère pas. On ancre donc
+  // sur le préfixe « # » puis le nom, sans ancre de fin.
+  // Scopé à la barre latérale : à l'arrivée du message, un toast (bouton fixé en
+  // bas à droite, « #zzz… coucou ») porte lui aussi le nom du groupe.
+  const groupItem = (p, name) =>
+    p.locator("aside").getByRole("button", {
+      name: new RegExp(`^#\\s?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`),
+    });
+  const aaaItem = groupItem(page, aaaName);
+  const zzzItem = groupItem(page, zzzName);
+  const topOf = async (loc) => (await loc.boundingBox()).y;
+
+  // Au départ, tout est lu : l'ordre est alphabétique, « aaa… » au-dessus de « zzz… ».
+  await expect(aaaItem).toBeVisible();
+  await expect(zzzItem).toBeVisible();
+  expect(await topOf(aaaItem)).toBeLessThan(await topOf(zzzItem));
+
+  // Bob écrit dans « zzz… » (le plus bas) ; Alice, qui ne l'a pas ouvert, l'a en
+  // non lu : sans recharger, il prend la pastille et remonte au-dessus de
+  // « aaa… », resté lu.
+  const bobPage = await openAs(browser, bob);
+  await openSalon(bobPage, zzzName);
+  const composer = bobPage.getByPlaceholder(`Message dans #${zzzName}`);
+  await composer.fill("coucou, du nouveau par ici");
+  await composer.press("Enter");
+  await expect(bobPage.getByText("coucou, du nouveau par ici")).toBeVisible();
+
+  await expect(zzzItem.getByTitle("Non lu")).toBeVisible();
+  expect(await topOf(zzzItem)).toBeLessThan(await topOf(aaaItem));
+});
+
 test("masquer une conversation directe : elle revient au prochain message", async ({
   browser,
   request,
