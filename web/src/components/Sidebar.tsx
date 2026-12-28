@@ -61,6 +61,15 @@ function bySalonName(a: Channel, b: Channel) {
   return (a.name || "").localeCompare(b.name || "", "fr", { sensitivity: "base" });
 }
 
+// Ordre de la section « Groupes » : les non lus remontent en tête pour qu'on ne
+// les manque pas (#570), puis l'ordre alphabétique habituel au sein de chaque
+// groupe. Le salon ouvert est lu dès l'ouverture (unread devient faux) : il
+// reprend donc sa place alphabétique sans rester épinglé en haut.
+function bySalonUnreadThenName(a: Channel, b: Channel) {
+  if (a.unread !== b.unread) return a.unread ? -1 : 1;
+  return bySalonName(a, b);
+}
+
 interface SidebarProps {
   user: User;
   channels: Channel[];
@@ -189,7 +198,7 @@ export default function Sidebar({
     setPwaInstallable(false);
   }
 
-  const groups = channels.filter(isSalon).sort(bySalonName);
+  const groups = channels.filter(isSalon).sort(bySalonUnreadThenName);
   // Les conversations avec les experts Claude vivent dans leur section (une par
   // expert) ; les experts ouverts mais pas encore consultés y ont un bouton.
   const claudeConvs = channels.filter((c) => c.kind === "claude");
