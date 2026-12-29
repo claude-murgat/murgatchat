@@ -21,6 +21,7 @@ import relaisRouter from "./routes/relais.ts";
 import gifsRouter from "./routes/gifs.ts";
 import claudeRouter from "./routes/claude.ts";
 import pollsRouter from "./routes/polls.ts";
+import mcpRouter from "./routes/mcp.ts";
 import { setupSocket, dispatchScheduledMessages } from "./socket.ts";
 import { prisma } from "./db.ts";
 import { sweepOrphanAttachments } from "./sweep.ts";
@@ -110,6 +111,9 @@ export function createServer() {
   app.use("/relais", relaisRouter);
   app.use("/gifs", gifsRouter);
   app.use("/claude", claudeRouter);
+  // Serveur MCP distant (connecteur Claude, issue #587) : le routeur gère sa
+  // propre authentification par jeton (MCP_TOKEN) et son compte propriétaire.
+  app.use("/mcp", mcpRouter);
 
   // Test-only: reset the DB to a virgin state (then recreate the default channel,
   // exactly like startup) so each e2e spec can bootstrap its own admin against the

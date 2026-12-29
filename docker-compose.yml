@@ -72,6 +72,11 @@ services:
       # désactivée. Liens admis : vers l'app qui écrit, https://<app>.<RELAIS_APPS_DOMAIN>/.
       RELAIS_TOKEN: ${RELAIS_TOKEN:-}
       RELAIS_APPS_DOMAIN: ${RELAIS_APPS_DOMAIN:-}
+      # Connecteur MCP de Claude (mode vocal) : POST /mcp, authentifié par ce jeton
+      # (en-tête Authorization: Bearer) et agissant au nom de MCP_ACCOUNT_EMAIL. Les
+      # deux vides = route désactivée.
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      MCP_ACCOUNT_EMAIL: ${MCP_ACCOUNT_EMAIL:-}
       # Experts Claude (section CLAUDE) : pont vers le service claude-helper sur sa
       # VM. Les trois secrets vides = section inerte ; CLAUDE_EXPERTS liste les experts
       # ouverts (supervision, management). Voir .env.example.
