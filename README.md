@@ -324,6 +324,8 @@ Tables (Prisma) :
 | `PASSWORD_LOGIN_FORCE`     | (vide)                  | secours : `1` = connexion par mot de passe toujours permise (panne de Keycloak) |
 | `RELAIS_TOKEN`             | (vide = route coupée)   | secret du relais de la plateforme de déploiement, propre à `POST /relais/message` (distinct de `SUPPORT_NOTIFY_TOKEN`) |
 | `RELAIS_APPS_DOMAIN`       | (vide = aucun lien)     | domaine des petites apps (`apps.charlesmurgat.com`) : seul lien admis, vers l'app qui écrit |
+| `MCP_TOKEN`                | (vide = route coupée)   | jeton d'accès du connecteur MCP de Claude (`POST /mcp`, en-tête `Authorization: Bearer`) |
+| `MCP_ACCOUNT_EMAIL`        | (vide = route coupée)   | adresse du compte propriétaire au nom duquel le connecteur MCP agit (accès limité à ce compte) |
 
 Génère une clé prod avec : `openssl rand -hex 32`.
 
@@ -384,6 +386,7 @@ l'administrateur Keycloak, valeurs de prod et déroulé de la bascule dans
 | GET     | `/gifs/search?q=&pos=`             | recherche/tendances GIF (proxy GIPHY, clé serveur) |
 | POST    | `/gifs/import`                     | ré-héberge le GIF choisi (`{ url }`) comme PJ chiffrée |
 | POST    | `/relais/message`                  | message privé d'une petite app (`Bearer RELAIS_TOKEN`, voir ci-dessous) |
+| POST    | `/mcp`                             | serveur MCP distant du connecteur Claude (`Bearer MCP_TOKEN`, voir ci-dessous) |
 
 ### Messages privés des petites apps (relais de la plateforme)
 
@@ -420,6 +423,33 @@ Authorization: Bearer <RELAIS_TOKEN>
   jointe : la personne ouvre la facture dans l'app, derrière Keycloak.
 - **Réponses** : `200 { ok: true }` ; `400 invalid_payload` ; `401` mauvais secret ;
   `404 unknown_recipient` ; `503 relais_disabled` sans `RELAIS_TOKEN`.
+
+### Connecteur MCP de Claude (mode vocal)
+
+Serveur MCP distant (`POST /mcp`, transport *Streamable HTTP*, JSON-RPC 2.0 sans état)
+à ajouter dans Claude comme connecteur personnalisé : depuis le mode vocal, écouter
+ses messages non lus et y répondre à la voix. Quatre outils, aux noms explicites :
+`lister_non_lus`, `lire_conversation`, `envoyer_message`, `marquer_comme_lu`.
+
+```
+POST /mcp
+Authorization: Bearer <MCP_TOKEN>
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lister_non_lus","arguments":{}}}
+```
+
+- **Authentification** : jeton d'accès `MCP_TOKEN` porté en en-tête `Authorization:
+  Bearer`, et unique compte propriétaire `MCP_ACCOUNT_EMAIL` au nom duquel le connecteur
+  agit — l'accès est limité à ce seul compte. Les deux vides → `503 mcp_disabled` ;
+  mauvais jeton → `401`.
+- **Réponses** : courtes, en texte simple, faciles à lire à voix haute.
+- **Destinataire ambigu** : les conversations possibles sont renvoyées (nom + id), jamais
+  deviné.
+- **Anti-doublon** : `envoyer_message` accepte une `cle_idempotence` ; un envoi relancé
+  avec la même clé ne réécrit rien. Sa description impose à Claude de relire le message et
+  d'obtenir la confirmation de l'utilisateur avant l'envoi.
+- **Messages vocaux** : l'app ne stocke pas encore de transcription ; un vocal (pièce
+  jointe `audio/*`) est clairement signalé « message vocal (transcription indisponible) »,
+  jamais passé sous silence.
 
 ### Sélecteur de GIF (GIPHY)
 
