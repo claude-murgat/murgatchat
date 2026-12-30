@@ -272,17 +272,33 @@ function uniqueArchiveName(used: Set<string>, name: string) {
 // retombe sur l'ancien comportement — un téléchargement direct par fichier —
 // pour ne pas priver l'utilisateur de ses fichiers. Les navigateurs bloquant les
 // téléchargements programmatiques trop rapprochés, on espace alors les clics.
-export async function downloadAllAttachments(attachments: Attachment[]) {
-  if (attachments.length === 0) return;
+//
+// `onProgress` reçoit le total d'octets reçus. Renvoie false si on est passé par
+// le repli.
+export async function downloadAllAttachments(
+  attachments: Attachment[],
+  onProgress: (received: number) => void,
+) {
+  const abort = new AbortController();
   try {
     const { default: JSZip } = await import("jszip");
     const zip = new JSZip();
     const used = new Set<string>();
+    let received = 0;
     await Promise.all(
       attachments.map(async (att) => {
-        const res = await fetch(attachmentUrl(att.id));
-        if (!res.ok) throw new Error(`download ${att.id}: HTTP ${res.status}`);
-        zip.file(uniqueArchiveName(used, att.filename || att.id), await res.blob());
+        const res = await fetch(attachmentUrl(att.id), { signal: abort.signal });
+        if (!res.ok || !res.body) throw new Error(`download ${att.id}: HTTP ${res.status}`);
+        const chunks: BlobPart[] = [];
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          onProgress(received);
+        }
+        zip.file(uniqueArchiveName(used, att.filename || att.id), new Blob(chunks));
       }),
     );
     const archive = await zip.generateAsync({ type: "blob" });
@@ -293,8 +309,11 @@ export async function downloadAllAttachments(attachments: Attachment[]) {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    // Large : WebKitGTK (app Linux) a mis 0,7 s à démarrer pour 225 Mo.
+    setTimeout(() => URL.revokeObjectURL(url), 40_000);
+    return true;
   } catch (err) {
+    abort.abort(); // les autres fichiers repartent de zéro dans le repli
     logEvent("warn", `[attachments] archive zip impossible, repli fichier par fichier: ${err}`);
     for (let i = 0; i < attachments.length; i++) {
       downloadAttachment(attachments[i]);
@@ -302,6 +321,7 @@ export async function downloadAllAttachments(attachments: Attachment[]) {
         await new Promise((resolve) => setTimeout(resolve, 300));
       }
     }
+    return false;
   }
 }
 
