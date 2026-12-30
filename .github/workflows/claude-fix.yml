@@ -369,7 +369,7 @@ jobs:
           # Pas de --max-turns : l'effort dépend trop de la feature/du code ; on laisse
           # Claude aller au bout, borné uniquement par le timeout-minutes du job.
           claude_args: |
-            --model claude-opus-4-8
+            --model claude-opus-5-6
             --allowedTools "Read,Grep,Glob,Edit,Write,Bash"
 
       # Rend lisible, dans les logs du job, le déroulé de Claude (messages + appels
@@ -406,7 +406,7 @@ jobs:
           display_report: true
           prompt: ${{ env.CI_REPAIR_PROMPT }}
           claude_args: |
-            --model claude-opus-4-8
+            --model claude-opus-5-6
             --allowedTools "Read,Grep,Glob,Edit,Write,Bash"
 
       - name: Transcription de la 1re réparation
@@ -433,7 +433,7 @@ jobs:
           display_report: true
           prompt: ${{ env.CI_REPAIR_PROMPT }}
           claude_args: |
-            --model claude-opus-4-8
+            --model claude-opus-5-6
             --allowedTools "Read,Grep,Glob,Edit,Write,Bash"
 
       - name: Transcription de la 2e réparation
