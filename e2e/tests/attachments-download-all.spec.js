@@ -107,6 +107,49 @@ test("plusieurs pièces jointes : « Tout télécharger » produit une archive z
   expect(downloads.length).toBe(1);
 });
 
+test("« Tout télécharger » affiche sa progression jusqu'à l'archive prête", async ({ page }) => {
+  await bootstrapAdmin(page);
+  const files = [doc("rapport.pdf"), doc("annexe.pdf"), doc("budget.pdf")];
+  const row = await send(page, files, "message à progression");
+
+  // Un des trois fichiers est retenu : la barre doit s'arrêter en chemin.
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  let requests = 0;
+  await page.route(/\/uploads\/[^/]+\?token=/, async (route) => {
+    if (++requests === 3) await held;
+    await route.continue();
+  });
+
+  await row.getByRole("button", { name: /^Tout télécharger/ }).click();
+  const bar = row.getByRole("progressbar");
+  await expect(bar).toHaveAttribute("aria-valuenow", /^6\d$/); // 2 fichiers sur 3
+  await expect(row.getByText("Téléchargement de 3 fichiers…")).toBeVisible();
+  await expect(row.getByRole("button", { name: /^Tout télécharger/ })).toHaveCount(0);
+
+  // Changer de conversation puis revenir : la barre est toujours là.
+  await page.getByText("Mes notes", { exact: true }).click();
+  await expect(bar).toHaveCount(0);
+  await page.getByText("Général", { exact: true }).first().click();
+  await expect(bar).toHaveAttribute("aria-valuenow", /^6\d$/);
+
+  const download = page.waitForEvent("download");
+  release();
+  expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+  await expect(row.getByText("Archive prête")).toBeVisible();
+  await expect(bar).toHaveCount(0);
+});
+
+test("« Tout télécharger » : un fichier en échec, repli annoncé", async ({ page }) => {
+  await bootstrapAdmin(page);
+  const row = await send(page, [doc("un.pdf"), doc("deux.pdf")], "message en échec");
+  await page.route(/\/uploads\/[^/]+\?token=[^&]*$/, (route) => route.fulfill({ status: 500 }));
+
+  await row.getByRole("button", { name: /^Tout télécharger/ }).click();
+  await expect(row.getByText(/fichiers téléchargés un par un/)).toBeVisible();
+  await expect(row.getByRole("button", { name: /^Tout télécharger/ })).toBeVisible();
+});
+
 test("une seule pièce jointe : pas de bouton « Tout télécharger » (#479)", async ({ page }) => {
   await bootstrapAdmin(page);
 

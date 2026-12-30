@@ -2582,6 +2582,12 @@ e-mail. Cible : 1.6.31 (montée de version à part).
 225. **Release 1.6.37** — app de bureau ; rien de nouveau côté web ni serveur, aucune
      migration. Contenu : point 224.
 
+226. **Progression de « Tout télécharger »** — une barre remplace le bouton pendant le
+     téléchargement (pourcentage des octets reçus, puis « Création de l'archive… »), puis
+     « Archive prête », ou l'annonce du repli fichier par fichier. L'état vit hors des
+     composants (`web/src/archiveDownloads.ts`) : il survit à un changement de conversation.
+     Web, PWA et app de bureau. Test : e2e `attachments-download-all.spec.js`.
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier

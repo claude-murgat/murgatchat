@@ -16,9 +16,9 @@ import { canManageMembers, isSalon, isSalonAdmin, salonLabel } from "../channelR
 import {
   api,
   attachmentUrl,
-  downloadAllAttachments,
   downloadAttachment,
 } from "../api.ts";
+import { startArchiveDownload, useArchiveDownload } from "../archiveDownloads.ts";
 import { extOf, fileIcon } from "../fileIcon.ts";
 import { isWindowFocused } from "../desktop.ts";
 import { pasteAsMarkdown } from "../pasteMarkdown.ts";
@@ -280,6 +280,58 @@ function ImageThumb({ attachment: a, onOpen, onDownload }: ImageThumbProps) {
   );
 }
 
+// Issue #479 : dès qu'un message comporte plusieurs pièces jointes, un bouton
+// « Tout télécharger » les enregistre toutes en une seule action, sans devoir
+// cliquer sur chaque bouton individuel. Une barre de progression prend sa place
+// pendant le téléchargement, qui peut être long.
+function DownloadAll({ attachments }: { attachments: Attachment[] }) {
+  const download = useArchiveDownload(attachments[0].id);
+  if (download?.state === "running") {
+    const { percent } = download;
+    return (
+      <div className="mt-1.5 w-full px-2 py-1 text-xs font-medium text-aubergine-700 sm:w-80">
+        <div className="flex justify-between gap-2">
+          <span>
+            {percent < 100
+              ? `Téléchargement de ${attachments.length} fichiers…`
+              : "Création de l'archive…"}
+          </span>
+          <span className="tabular-nums">{percent} %</span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Téléchargement des pièces jointes"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="mt-1 h-1.5 rounded-full bg-slate-200"
+        >
+          <div
+            className={`h-full rounded-full bg-aubergine-600 transition-[width] ${percent < 100 ? "" : "animate-pulse motion-reduce:animate-none"}`}
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-2">
+      <button
+        type="button"
+        onClick={() => startArchiveDownload(attachments)}
+        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-aubergine-700 transition-colors hover:bg-slate-100 hover:text-aubergine-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-aubergine-400"
+      >
+        <DownloadIcon className="size-4" />
+        Tout télécharger ({attachments.length})
+      </button>
+      <span role="status" className="text-xs text-slate-500">
+        {download?.state === "done" && "✓ Archive prête"}
+        {download?.state === "error" && "Archive impossible : fichiers téléchargés un par un"}
+      </span>
+    </div>
+  );
+}
+
 interface AttachmentsProps {
   attachments?: Attachment[];
 }
@@ -358,19 +410,7 @@ function Attachments({ attachments }: AttachmentsProps) {
           );
         })}
       </div>
-      {/* Issue #479 : dès qu'un message comporte plusieurs pièces jointes, un
-          bouton « Tout télécharger » les enregistre toutes en une seule action,
-          sans devoir cliquer sur chaque bouton individuel. */}
-      {attachments.length > 1 && (
-        <button
-          type="button"
-          onClick={() => downloadAllAttachments(attachments)}
-          className="mt-1.5 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-aubergine-700 transition-colors hover:bg-slate-100 hover:text-aubergine-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-aubergine-400"
-        >
-          <DownloadIcon className="size-4" />
-          Tout télécharger ({attachments.length})
-        </button>
-      )}
+      {attachments.length > 1 && <DownloadAll attachments={attachments} />}
       {selected && (
         <AttachmentModal attachment={selected} onClose={() => setSelected(null)} />
       )}
