@@ -32,8 +32,10 @@ import type {
   MessagesResponse,
   NotifyLevel,
   Poll,
+  SearchResult,
   User,
 } from "../types.ts";
+import { renderSnippet } from "../searchSnippet.tsx";
 
 // Formes DÉRIVÉES des contrats partagés et des props du Composer : rien n'est
 // redéclaré ici, donc rien ne peut diverger de la source de vérité.
@@ -598,6 +600,14 @@ export default function ChannelView({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [scheduled, setScheduled] = useState<ScheduledMessage[]>([]);
   const [showScheduled, setShowScheduled] = useState(false);
+  // Recherche par mots-clés DANS la conversation ouverte (#589) : réutilise la
+  // recherche plein texte serveur (GET /search), restreinte à ce salon via
+  // `channelId`. `showSearch` ouvre le panneau, `searchResults` liste les
+  // messages correspondants (cliquables → saut + mise en évidence).
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   // Discord-style: tapping "Répondre" sets the target here; the next outgoing
   // message gets `parentId` and clears it. No more side panel.
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
@@ -854,6 +864,45 @@ export default function ChannelView({
     jumpToMessage(focusMessageId);
     onFocusHandled?.();
   }, [focusMessageId, messages, onFocusHandled]);
+
+  // Recherche dans la conversation (#589) : on referme et vide le panneau à
+  // chaque changement de salon pour ne pas traîner les résultats de l'ancien.
+  useEffect(() => {
+    setShowSearch(false);
+    setSearchQuery("");
+    setSearchResults([]);
+    setSearchLoading(false);
+  }, [activeChannelId]);
+
+  // Interroge le serveur (plein texte, restreint à ce salon) quand une requête
+  // est saisie. Débattu à 180 ms et annulable, comme la recherche unifiée.
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!showSearch || !activeChannelId || !q) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    const t = setTimeout(() => {
+      api
+        .search({ q, channelId: activeChannelId })
+        .then((res) => {
+          if (!cancelled) setSearchResults(res.results || []);
+        })
+        .catch(() => {
+          /* transitoire — on garde les derniers résultats */
+        })
+        .finally(() => {
+          if (!cancelled) setSearchLoading(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [searchQuery, showSearch, activeChannelId]);
 
   // Retour sur la fenêtre (focus, onglet de nouveau visible) : ce qui est à
   // l'écran devient lu et vu. Sous Tauri, `desktop:presence` est indispensable :
@@ -1485,6 +1534,19 @@ export default function ChannelView({
             </button>
           )}
           <button
+            onClick={() => setShowSearch((v) => !v)}
+            className={`w-10 h-10 sm:w-auto sm:h-auto sm:px-2 sm:py-1.5 grid place-items-center sm:inline-block text-xs rounded-sm ${
+              showSearch
+                ? "bg-aubergine-700 text-white"
+                : "text-slate-600 hover:bg-slate-100 sm:border sm:border-slate-300"
+            }`}
+            title="Rechercher dans la conversation"
+            aria-label="Rechercher dans la conversation"
+          >
+            <span aria-hidden="true">🔍</span>
+            <span className="hidden sm:inline ml-1">Rechercher</span>
+          </button>
+          <button
             onClick={() => setShowScheduled((v) => !v)}
             className={`text-xs px-2 py-1.5 rounded ${
               showScheduled ? "bg-aubergine-700 text-white" : "border border-slate-300"
@@ -1557,6 +1619,55 @@ export default function ChannelView({
                 onSave={(payload) => updateScheduled(m.id, payload)}
               />
             ))
+          )}
+        </div>
+      )}
+
+      {showSearch && (
+        <div className="border-b border-slate-200 bg-slate-50 px-3 sm:px-4 py-2.5 space-y-2">
+          <div className="flex items-center gap-2">
+            <input
+              autoFocus
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Rechercher dans cette conversation…"
+              className="flex-1 min-w-0 rounded-sm border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-aubergine-500"
+            />
+            <button
+              type="button"
+              onClick={() => setShowSearch(false)}
+              className="w-9 h-9 grid place-items-center rounded-sm text-slate-500 hover:bg-slate-200 shrink-0"
+              aria-label="Fermer la recherche"
+            >
+              ✕
+            </button>
+          </div>
+          {searchQuery.trim() && (
+            <div className="max-h-56 overflow-y-auto scroll-thin">
+              {searchResults.length === 0 ? (
+                <div className="text-sm text-slate-500 px-1 py-1">
+                  {searchLoading ? "Recherche…" : "Aucun message trouvé"}
+                </div>
+              ) : (
+                searchResults.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => jumpToMessage(m.id)}
+                    className="w-full text-left px-2 py-1.5 rounded-sm hover:bg-slate-200"
+                  >
+                    <span className="block text-sm text-slate-900 truncate">
+                      {renderSnippet(m.snippet)}
+                    </span>
+                    <span className="block text-xs text-slate-500 truncate">
+                      {m.author?.displayName || "?"} ·{" "}
+                      {new Date(m.createdAt).toLocaleDateString()}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
           )}
         </div>
       )}
