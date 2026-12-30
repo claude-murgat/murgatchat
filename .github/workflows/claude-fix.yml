@@ -522,6 +522,15 @@ jobs:
       # Les images rebâties par ce run rendent orphelines celles du run précédent :
       # on les libère dès maintenant plutôt qu'au prochain run (cf. le garde-fou
       # d'espace disque plus haut). Best-effort, n'échoue jamais le job.
+      # Les images Playwright des versions précédentes (~3,6 Go chacune) gardent leur
+      # tag : `prune` les ignore. On ne garde que celle du lockfile, utilisée par
+      # e2e-local.sh ; lockfile illisible → on n'en supprime aucune.
       - name: Purge Docker post-run
         if: always()
-        run: docker image prune -f || true
+        run: |
+          docker image prune -f || true
+          IMAGE=mcr.microsoft.com/playwright
+          KEEP=$(jq -r '.packages["node_modules/@playwright/test"].version // empty' e2e/package-lock.json) || true
+          [ -n "$KEEP" ] || exit 0
+          docker images --format '{{.Repository}}:{{.Tag}}' "$IMAGE" \
+            | grep -vxF "$IMAGE:v$KEEP-noble" | xargs -r docker rmi || true
