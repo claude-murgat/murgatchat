@@ -2574,6 +2574,12 @@ e-mail. Cible : 1.6.31 (montée de version à part).
 223. **Release 1.6.36** — web, app de bureau et serveur ; aucune migration.
      Contenu : points 220 à 222.
 
+224. **Téléchargements visibles sous Linux** — « Tout télécharger » enregistrait bien
+     l'archive dans Téléchargements, mais WebKitGTK n'affiche rien (WebView2 a sa bulle).
+     `on_download` (`main.rs`) ouvre le dossier, fichier sélectionné, ou notifie si c'est
+     impossible ou en échec ; vaut aussi pour les logs de diagnostic et le CSV Keycloak. La
+     fenêtre est créée dans `setup` (`create: false`), seul endroit où poser ce gestionnaire.
+
 > **Releases récentes** (desktop-only depuis le pivot PWA, installeur NSIS attaché à la
 > GitHub Release) : **0.6.0** (remontée de bug, preview/téléchargement des PJ, GIF),
 > **0.6.1** (#46–48), **0.6.2** (#49–53), **0.6.3** (#54–55), **0.6.4** (#56–59, premier

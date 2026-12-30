@@ -159,6 +159,40 @@ fn notify_desktop(
 ) {
 }
 
+// Linux : WebKitGTK enregistre un fichier dans Téléchargements sans rien montrer
+// (WebView2 a sa propre bulle) : « Tout télécharger » semblait ne rien faire. On ouvre
+// le dossier, fichier sélectionné ; une notification si c'est impossible.
+#[cfg(target_os = "linux")]
+fn on_download(webview: tauri::Webview, event: tauri::webview::DownloadEvent<'_>) -> bool {
+    use tauri_plugin_opener::OpenerExt;
+
+    if let tauri::webview::DownloadEvent::Finished { path, .. } = event {
+        let app = webview.app_handle().clone();
+        // Hors du thread principal : les appels D-Bus bloquent.
+        std::thread::spawn(move || {
+            let (title, body) = match path {
+                Some(path) => match app.opener().reveal_item_in_dir(&path) {
+                    Ok(()) => return,
+                    Err(e) => {
+                        eprintln!("[desktop] reveal download failed: {e}");
+                        ("Téléchargement terminé", path.display().to_string())
+                    }
+                },
+                None => (
+                    "Échec du téléchargement",
+                    "Le fichier n'a pas pu être enregistré.".to_string(),
+                ),
+            };
+            if let Some(notifier) = linux_notifier(&app) {
+                if let Err(e) = notifier.notify(title, &body, None) {
+                    eprintln!("[desktop] notification failed: {e}");
+                }
+            }
+        });
+    }
+    true
+}
+
 // Retire du centre de notifications les toasts des conversations données : elles
 // ont été lues, ici ou sur un autre appareil. Sans effet sur un tag absent.
 #[cfg(windows)]
@@ -314,6 +348,16 @@ fn main() {
             sso::sso_loopback_cancel
         ])
         .setup(|app| {
+            // Fenêtre créée ici (`create: false` dans tauri.conf.json) : on_download ne
+            // se pose qu'à la construction.
+            let window = tauri::WebviewWindowBuilder::from_config(
+                app.handle(),
+                &app.config().app.windows[0],
+            )?;
+            #[cfg(target_os = "linux")]
+            let window = window.on_download(on_download);
+            window.build()?;
+
             // Fixe l'AppUserModelID explicite du process = app_id des toasts = AUMID
             // du raccourci NSIS : c'est ce qui attribue la toast à notre app (nom +
             // icône) et fiabilise sa remise, y compris au lancement autostart
